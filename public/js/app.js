@@ -69,11 +69,11 @@ function createDefaultCompanyJobFilters() {
 }
 
 const ui = {
-  tab: 'dashboard',
+  tab: localStorage.getItem('freework_tab') || 'dashboard',
   theme: savedTheme,
   calYear: new Date().getFullYear(),
   calMonth: new Date().getMonth(),
-  selectedBookingId: null,
+  selectedBookingId: localStorage.getItem('freework_booking_id') || null,
   authMode: 'login', // 'login' | 'signup' | 'reset'
   authError: '',
   authMessage: '',
@@ -475,6 +475,10 @@ function render() {
   const navItems = getNavItems(user);
   if (!navItems.some((n) => n.id === ui.tab)) {
     ui.tab = navItems[0].id;
+  }
+  localStorage.setItem('freework_tab', ui.tab);
+  if (ui.selectedBookingId) {
+    localStorage.setItem('freework_booking_id', ui.selectedBookingId);
   }
 
   const unreadNotifs = store.state.notifications.filter((n) => n.userId === user.id && !n.read).length;
@@ -2507,15 +2511,15 @@ function openCalendarDayModal(user, dateStr) {
     };
     document.querySelectorAll('[data-cal-open-booking]').forEach((btn) => {
       btn.onclick = () => {
-        ui.activeBookingId = btn.dataset.calOpenBooking;
-        ui.view = 'negotiations';
+        ui.selectedBookingId = btn.dataset.calOpenBooking;
+        ui.tab = 'negotiations';
         closeModal();
         render();
       };
     });
     document.querySelectorAll('[data-cal-open-jobs]').forEach((btn) => {
       btn.onclick = () => {
-        ui.view = 'jobs';
+        ui.tab = 'jobs';
         closeModal();
         render();
       };
@@ -2587,8 +2591,8 @@ function openCalendarDayModal(user, dateStr) {
   document.getElementById('modal-cancel').onclick = closeModal;
   document.querySelectorAll('[data-cal-open-booking]').forEach((btn) => {
     btn.onclick = () => {
-      ui.activeBookingId = btn.dataset.calOpenBooking;
-      ui.view = 'negotiations';
+      ui.selectedBookingId = btn.dataset.calOpenBooking;
+      ui.tab = 'negotiations';
       closeModal();
       render();
     };
