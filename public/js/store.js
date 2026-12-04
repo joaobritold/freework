@@ -741,15 +741,62 @@ class FreeworkStore {
     const prop = b.proposals.find((p) => p.id === proposalId);
     if (!prop) return { ok: false };
 
-    const updatedProposals = b.proposals.map((p) => (p.id === proposalId ? { ...p, status: 'accepted' } : p));
+    const acceptedBy = Array.isArray(prop.acceptedBy) ? [...prop.acceptedBy] : [];
+    if (!acceptedBy.includes(accepterId)) {
+      acceptedBy.push(accepterId);
+    }
+
+    const bothAccepted = acceptedBy.includes(b.companyId) && acceptedBy.includes(b.technicianId);
     const nowIso = new Date().toISOString();
+    const accepter = this.getUserById(accepterId);
+    const otherId = accepterId === b.companyId ? b.technicianId : b.companyId;
+    const job = this.state.jobs.find((j) => j.id === b.jobId);
+
+    if (!bothAccepted) {
+      const updatedProposals = b.proposals.map((p) =>
+        p.id === proposalId ? { ...p, acceptedBy } : p
+      );
+      const messages = [
+        ...b.messages,
+        {
+          id: 'msg_' + Date.now(),
+          senderId: accepterId,
+          type: 'system',
+          text: `${accepter?.name || 'Utilizador'} aceitou a proposta de ${formatCurrency(prop.totalGross)}. A aguardar confirmação da outra parte.`,
+          createdAt: nowIso
+        }
+      ];
+
+      const { error } = await supabase
+        .from('bookings')
+        .update({
+          proposals: updatedProposals,
+          messages,
+          updated_at: nowIso
+        })
+        .eq('id', bookingId);
+
+      if (error) return { ok: false, error: error.message };
+
+      await this.pushNotification(
+        otherId,
+        'Proposta aceite — falta a tua confirmação',
+        `${accepter?.name || 'A outra parte'} aceitou ${formatCurrency(prop.totalGross)} em ${job?.title || 'Trabalho'}.`
+      );
+      await this.loadAll();
+      return { ok: true, pendingOther: true };
+    }
+
+    const updatedProposals = b.proposals.map((p) =>
+      p.id === proposalId ? { ...p, acceptedBy, status: 'accepted' } : p
+    );
     const messages = [
       ...b.messages,
       {
         id: 'msg_' + Date.now(),
         senderId: accepterId,
         type: 'system',
-        text: `Data fechada! Acordo confirmado no valor bruto de ${formatCurrency(prop.totalGross)}.`,
+        text: `Data fechada! Acordo confirmado por ambas as partes no valor bruto de ${formatCurrency(prop.totalGross)}.`,
         createdAt: nowIso
       }
     ];
@@ -774,7 +821,6 @@ class FreeworkStore {
 
     if (error) return { ok: false, error: error.message };
 
-    const job = this.state.jobs.find((j) => j.id === b.jobId);
     const company = this.getUserById(b.companyId);
     const tech = this.getUserById(b.technicianId);
     const perDayAmount = Number((prop.totalGross / Math.max(1, b.dates.length)).toFixed(2));
@@ -803,7 +849,6 @@ class FreeworkStore {
       gross_amount: prop.totalGross
     });
 
-    const otherId = accepterId === b.companyId ? b.technicianId : b.companyId;
     await this.pushNotification(otherId, 'Data fechada e confirmada!', `${job?.title || 'Trabalho'} — ${formatCurrency(prop.totalGross)} confirmado.`);
     await this.loadAll();
     return { ok: true };

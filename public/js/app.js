@@ -730,16 +730,27 @@ function renderCalendarView(user) {
     const dt = `${ui.calYear}-${String(ui.calMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
     const events =
       user.role === 'company'
-        ? store.state.bookings
-            .filter((b) => b.companyId === user.id && b.dates.includes(dt) && b.status !== 'declined')
-            .map((b) => {
+        ? (() => {
+            const dayBookings = store.state.bookings.filter(
+              (b) => b.companyId === user.id && b.dates.includes(dt) && b.status !== 'declined'
+            );
+            const bookedJobIds = new Set(dayBookings.map((b) => b.jobId));
+            const bookingEvents = dayBookings.map((b) => {
               const job = store.state.jobs.find((j) => j.id === b.jobId);
               const tech = store.getUserById(b.technicianId);
               return {
                 status: b.status === 'negotiating' ? 'option' : 'confirmed',
                 title: `${tech?.name || ''} · ${job?.title || ''}`
               };
-            })
+            });
+            const openJobEvents = store.state.jobs
+              .filter((j) => j.companyId === user.id && j.dates.includes(dt) && !bookedJobIds.has(j.id))
+              .map((j) => ({
+                status: 'option',
+                title: `${j.title}${j.startTime ? ` · ${j.startTime}` : ''} (Em aberto)`
+              }));
+            return [...bookingEvents, ...openJobEvents];
+          })()
         : store.state.calendarEvents
             .filter((e) => e.userId === user.id && e.date === dt)
             .concat(
@@ -1386,7 +1397,9 @@ function renderChatView(user) {
   const job = active ? store.state.jobs.find((j) => j.id === active.jobId) : null;
   const other = active ? store.getUserById(user.role === 'company' ? active.technicianId : active.companyId) : null;
   const latestProp = active ? active.proposals[active.proposals.length - 1] : null;
-  const canRespondProp = latestProp && latestProp.status === 'pending' && latestProp.senderId !== user.id && active.status === 'negotiating';
+  const latestAcceptedBy = latestProp && Array.isArray(latestProp.acceptedBy) ? latestProp.acceptedBy : [];
+  const userAcceptedLatest = latestAcceptedBy.includes(user.id);
+  const canRespondProp = latestProp && latestProp.status === 'pending' && active.status === 'negotiating' && !userAcceptedLatest;
   const alreadyRated = active ? store.hasUserRatedBooking(active.id, user.id) : false;
 
   return `
@@ -1470,7 +1483,17 @@ function renderChatView(user) {
                     <div class="quote-head">
                       <span><strong>Proposta Comercial</strong> · ${esc(sender?.name)}</span>
                       <span class="mono" style="font-size:11px;color:var(--ink-secondary)">
-                        ${p.status === 'accepted' ? 'ACEITE · DATA FECHADA' : p.status === 'pending' ? 'PENDENTE' : p.status === 'countered' ? 'SUBSTITUÍDA' : 'RECUSADA'}
+                        ${
+                          p.status === 'accepted'
+                            ? 'ACEITE POR AMBOS · DATA FECHADA'
+                            : p.status === 'pending'
+                            ? (p.acceptedBy || []).length === 1
+                              ? '1/2 ACEITE · AGUARDA OUTRA PARTE'
+                              : 'PENDENTE (0/2)'
+                            : p.status === 'countered'
+                            ? 'SUBSTITUÍDA'
+                            : 'RECUSADA'
+                        }
                       </span>
                     </div>
                     <div class="quote-lines">
@@ -1496,8 +1519,13 @@ function renderChatView(user) {
                     ${
                       canRespondProp && p.id === latestProp.id
                         ? `<div class="quote-actions">
-                             <button class="btn btn-approve btn-xs" data-accept-prop="${active.id}|${p.id}">Aceitar & Fechar Data</button>
+                             <button class="btn btn-approve btn-xs" data-accept-prop="${active.id}|${p.id}">${(p.acceptedBy || []).length === 1 ? 'Aceitar & Fechar Data' : 'Aceitar Proposta'}</button>
                              <button class="btn btn-outline btn-xs" id="btn-counter-inline">Contra-propor</button>
+                             <button class="btn btn-danger btn-xs" data-decline-booking="${active.id}">Recusar</button>
+                           </div>`
+                        : p.status === 'pending' && p.id === latestProp.id && userAcceptedLatest
+                        ? `<div class="quote-actions" style="justify-content:space-between;align-items:center">
+                             <span class="mono" style="font-size:11px;color:var(--st-option)">Já aceitaste — a aguardar confirmação da outra parte.</span>
                              <button class="btn btn-danger btn-xs" data-decline-booking="${active.id}">Recusar</button>
                            </div>`
                         : ''
@@ -1933,23 +1961,23 @@ function openCreateJobModal(company) {
           <input class="control mono" type="date" name="startDate" id="job-start-date" value="${today}" required />
         </div>
         <div class="field">
-          <label>Data de Fim</label>
-          <input class="control mono" type="date" name="endDate" id="job-end-date" value="${in3}" required />
+          <label>Hora de Início Prevista</label>
+          <input class="control mono" type="time" name="startTime" value="09:00" required />
         </div>
       </div>
-
-      <div class="mini-cal" id="job-mini-cal"></div>
 
       <div class="field-grid">
         <div class="field">
-          <label>Hora de Início</label>
-          <input class="control mono" type="time" name="startTime" value="09:00" required />
+          <label>Data de Fim</label>
+          <input class="control mono" type="date" name="endDate" id="job-end-date" value="${in3}" required />
         </div>
         <div class="field">
-          <label>Hora de Fim</label>
+          <label>Hora de Fim Prevista</label>
           <input class="control mono" type="time" name="endTime" value="19:00" required />
         </div>
       </div>
+
+      <div class="mini-cal hidden" id="job-mini-cal"></div>
 
       <div class="field">
         <label>Notas de Operação</label>
@@ -2009,10 +2037,16 @@ function openCreateJobModal(company) {
       </div>
       <div class="mini-cal-summary">
         <span>${pickingEnd ? 'Clica na data de fim' : 'Clica para escolher início e fim'}</span>
-        <span class="mono">${formatDatePT(selStart)} → ${formatDatePT(selEnd)} (${dayCount}d)</span>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="mono">${formatDatePT(selStart)} → ${formatDatePT(selEnd)} (${dayCount}d)</span>
+          <button type="button" class="btn btn-outline btn-xs" id="mini-cal-close">Fechar</button>
+        </div>
       </div>
     `;
 
+    miniCalEl.querySelector('#mini-cal-close').onclick = () => {
+      miniCalEl.classList.add('hidden');
+    };
     miniCalEl.querySelector('#mini-cal-prev').onclick = () => {
       viewMonth--;
       if (viewMonth < 0) { viewMonth = 11; viewYear--; }
@@ -2038,6 +2072,7 @@ function openCreateJobModal(company) {
             selEnd = ds;
           }
           pickingEnd = false;
+          miniCalEl.classList.add('hidden');
         }
         startInput.value = selStart;
         endInput.value = selEnd;
@@ -2045,6 +2080,15 @@ function openCreateJobModal(company) {
       };
     });
   };
+
+  const openMiniCal = () => {
+    miniCalEl.classList.remove('hidden');
+    renderMiniCal();
+  };
+  startInput.addEventListener('focus', openMiniCal);
+  startInput.addEventListener('click', openMiniCal);
+  endInput.addEventListener('focus', openMiniCal);
+  endInput.addEventListener('click', openMiniCal);
 
   startInput.onchange = () => {
     selStart = startInput.value;
@@ -2720,7 +2764,13 @@ function bindTabEvents(user) {
     btn.onclick = async () => {
       const [bId, pId] = btn.dataset.acceptProp.split('|');
       const res = await store.acceptProposal(bId, pId, user.id);
-      showToast(res.ok ? 'Data fechada. Agenda bloqueada.' : (res.error || 'Erro ao fechar data.'));
+      showToast(
+        res.ok
+          ? res.pendingOther
+            ? 'Proposta aceite. A aguardar confirmação da outra parte.'
+            : 'Data fechada. Agenda bloqueada.'
+          : res.error || 'Erro ao aceitar proposta.'
+      );
     };
   });
 
