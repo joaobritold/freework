@@ -2290,10 +2290,21 @@ function openCreateJobModal(company, initialDate = null) {
 
   renderMiniCal();
 
+  const slotsContainer = document.getElementById('slots-container');
   document.getElementById('modal-cancel').onclick = closeModal;
   document.getElementById('btn-add-slot').onclick = () => {
-    document.getElementById('slots-container').insertAdjacentHTML('beforeend', renderSlotInputRow());
+    slotsContainer.insertAdjacentHTML('beforeend', renderSlotInputRow());
   };
+  slotsContainer.addEventListener('click', (e) => {
+    const removeBtn = e.target.closest('[data-remove-slot]');
+    if (!removeBtn) return;
+    const rows = slotsContainer.querySelectorAll('.slot-row');
+    if (rows.length <= 1) {
+      showToast('É necessária pelo menos uma função.');
+      return;
+    }
+    removeBtn.closest('.slot-row')?.remove();
+  });
 
   document.getElementById('form-create-job').onsubmit = async (e) => {
     e.preventDefault();
@@ -2328,7 +2339,7 @@ function openCreateJobModal(company, initialDate = null) {
 
 function renderSlotInputRow() {
   return `
-    <div class="slot-row" style="display:grid;grid-template-columns:1.2fr 58px 1.35fr 84px;gap:6px;margin-bottom:6px">
+    <div class="slot-row">
       <select class="control" data-f="role">${SPECIALTIES.map((sp) => `<option value="${sp}">${sp}</option>`).join('')}</select>
       <input class="control mono" type="number" min="1" value="1" data-f="qty" title="Qtd" />
       <select class="control" data-f="regime">
@@ -2336,6 +2347,7 @@ function renderSlotInputRow() {
         <option value="flexible">Dias flexíveis (pode rodar)</option>
       </select>
       <input class="control mono" type="number" min="0" value="150" data-f="rate" placeholder="€/dia" />
+      <button type="button" class="btn btn-outline btn-xs slot-remove-btn" data-remove-slot title="Eliminar função" aria-label="Eliminar função">${ICON.close}</button>
     </div>`;
 }
 

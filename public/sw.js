@@ -1,4 +1,4 @@
-const CACHE_NAME = 'freework-v20';
+const CACHE_NAME = 'freework-v21';
 const ASSETS = [
   './',
   './index.html',

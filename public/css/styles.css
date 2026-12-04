@@ -1108,11 +1108,39 @@ textarea.control {
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
-  max-width: 560px;
+  max-width: 600px;
   width: 100%;
   max-height: 90vh;
   overflow-y: auto;
+  overflow-x: hidden;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+
+.slot-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) 54px minmax(0, 1.3fr) 74px 32px;
+  gap: 6px;
+  margin-bottom: 6px;
+  align-items: center;
+}
+
+.slot-row > * {
+  min-width: 0;
+}
+
+.slot-remove-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-secondary);
+}
+
+.slot-remove-btn:hover {
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .modal-top {
@@ -1337,6 +1365,29 @@ textarea.control {
   .mobile-bar button.active {
     color: var(--ink);
     font-weight: 600;
+  }
+}
+
+@media (max-width: 640px) {
+  .modal-backdrop {
+    padding: 10px;
+  }
+  .modal-content {
+    padding: 14px;
+  }
+  .slot-row {
+    grid-template-columns: minmax(0, 1fr) 64px 32px;
+  }
+  .slot-row [data-f="regime"] {
+    grid-column: 1 / 2;
+  }
+  .slot-row [data-f="rate"] {
+    grid-column: 2 / 4;
+  }
+  .mini-cal-summary {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
   }
 }
 
