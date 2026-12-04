@@ -574,6 +574,60 @@ class FreeworkStore {
     await supabase.auth.signOut();
   }
 
+  exportPersonalData() {
+    const user = this.state.currentUser;
+    if (!user) return null;
+    const myCalendar = this.state.calendarEvents.filter((e) => e.userId === user.id);
+    const myBookings = this.state.bookings.filter(
+      (b) => b.technicianId === user.id || b.companyId === user.id
+    );
+    return {
+      exportedAt: new Date().toISOString(),
+      platform: 'Freework',
+      legalBasis: 'RGPD Art. 20.º (Direito à Portabilidade dos Dados)',
+      profile: user,
+      calendarEvents: myCalendar,
+      bookings: myBookings
+    };
+  }
+
+  async deleteOwnAccount() {
+    const user = this.state.currentUser;
+    if (!user) return { ok: false, error: 'Sessão não encontrada.' };
+    const uid = user.id;
+
+    // 1. Remover eventos de agenda pessoal
+    await supabase.from('calendar_events').delete().eq('user_id', uid);
+
+    // 2. Tentar apagar o perfil; se existirem registos históricos com FK, anonimizar (Art. 17.º RGPD)
+    const { error: delErr } = await supabase.from('profiles').delete().eq('id', uid);
+    if (delErr) {
+      const anonEmail = `eliminada-${uid.slice(0, 8)}@anon.freework`;
+      const { error: anonErr } = await supabase
+        .from('profiles')
+        .update({
+          name: 'Conta Eliminada',
+          email: anonEmail,
+          phone: '',
+          nif: '',
+          bio: '',
+          specialties: [],
+          portfolio_links: [],
+          portfolio_notes: '',
+          favorite_tech_ids: [],
+          calendar_sync: {},
+          suspended: true
+        })
+        .eq('id', uid);
+      if (anonErr) {
+        return { ok: false, error: anonErr.message };
+      }
+    }
+
+    await supabase.auth.signOut();
+    return { ok: true };
+  }
+
   // ============================================================
   // GETTERS & REGRAS DE PRIVACIDADE
   // ============================================================

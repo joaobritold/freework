@@ -312,6 +312,12 @@ function renderAuthScreen() {
                       </select>
                     </div>
                   </div>
+                  <div class="field" style="margin-top:4px">
+                    <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--ink-secondary);cursor:pointer;line-height:1.4">
+                      <input type="checkbox" name="acceptLegal" required style="margin-top:2px" />
+                      <span>Li e aceito os <a href="#" data-open-legal="terms" style="color:var(--accent);text-decoration:underline">Termos e Condições</a> e a <a href="#" data-open-legal="privacy" style="color:var(--accent);text-decoration:underline">Política de Privacidade (RGPD)</a>.</span>
+                    </label>
+                  </div>
                   <button class="btn btn-solid" style="width:100%;margin-top:4px" type="submit" ${ui.authBusy ? 'disabled' : ''}>
                     ${ui.authBusy ? 'A criar conta...' : 'Criar Conta Freework'}
                   </button>
@@ -411,6 +417,11 @@ function bindAuthEvents() {
     signupForm.onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      if (!fd.get('acceptLegal')) {
+        ui.authError = 'Tens de aceitar os Termos e Condições e a Política de Privacidade para criar conta.';
+        render();
+        return;
+      }
       const role = fd.get('role');
       const nifOrPhone = String(fd.get('nifOrPhone') || '').trim();
       ui.authBusy = true;
@@ -457,6 +468,70 @@ function bindAuthEvents() {
       render();
     };
   }
+
+  document.querySelectorAll('[data-open-legal]').forEach((el) => {
+    el.onclick = (e) => {
+      e.preventDefault();
+      openLegalModal(el.dataset.openLegal || 'terms');
+    };
+  });
+}
+
+function openLegalModal(initialTab = 'terms') {
+  const titles = {
+    terms: 'Termos e Condições de Utilização',
+    privacy: 'Política de Privacidade (RGPD)',
+    rights: 'Direitos, Segurança & Sindicatos AV'
+  };
+  const body = `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
+      <button type="button" class="btn ${initialTab === 'terms' ? 'btn-solid' : 'btn-outline'} btn-xs" data-legal-tab="terms">Termos e Condições</button>
+      <button type="button" class="btn ${initialTab === 'privacy' ? 'btn-solid' : 'btn-outline'} btn-xs" data-legal-tab="privacy">Privacidade (RGPD)</button>
+      <button type="button" class="btn ${initialTab === 'rights' ? 'btn-solid' : 'btn-outline'} btn-xs" data-legal-tab="rights">Direitos & Sindicatos</button>
+    </div>
+    <div id="legal-modal-content" style="font-size:13px;line-height:1.55;color:var(--ink-secondary);max-height:60vh;overflow:auto;padding-right:4px">
+      ${renderLegalTabHtml(initialTab)}
+    </div>
+  `;
+  openModal(titles[initialTab] || 'Informação Legal', body);
+  const root = document.getElementById('modal-root');
+  if (root) {
+    root.querySelectorAll('[data-legal-tab]').forEach((btn) => {
+      btn.onclick = () => openLegalModal(btn.dataset.legalTab);
+    });
+  }
+}
+
+function renderLegalTabHtml(tab) {
+  if (tab === 'privacy') {
+    return `
+      <p><strong>1. Responsável pelo Tratamento:</strong> A plataforma <strong>Freework</strong> é gerida por Pedro / Equipa Freework (contacto e suporte RGPD: <a href="mailto:joaobrito.ld@gmail.com" style="color:var(--accent)">joaobrito.ld@gmail.com</a>).</p>
+      <p><strong>2. Dados Recolhidos e Finalidade:</strong> Recolhemos apenas os dados estritamente necessários ao funcionamento da plataforma (execução do serviço — Art. 6.º/1-b RGPD): nome, email, telefone, NIF, distrito, valências técnicas, agenda de disponibilidade, propostas/acordos de cachet e avaliações. A <strong>morada de residência</strong> (opcional) é usada exclusivamente para estimar distâncias de deslocação no teu ecrã e <strong>nunca é partilhada com terceiros</strong>.</p>
+      <p><strong>3. Alojamento e Subcontratantes:</strong> Os dados são armazenados de forma encriptada em infraestrutura <strong>Supabase</strong> (Postgres + Auth + RLS) com políticas de controlo de acesso por utilizador.</p>
+      <p><strong>4. Conservação:</strong> Os dados são mantidos enquanto a conta estiver ativa. Ao apagares a conta, os teus dados pessoais e agenda são eliminados ou anonimizados de imediato, salvaguardando apenas registos estritamente necessários ao cumprimento de obrigações legais/fiscais.</p>
+      <p><strong>5. Os Teus Direitos (RGPD & Lei n.º 58/2019):</strong> Tens direito de acesso, retificação, portabilidade (podes exportar os teus dados em JSON em <em>Ficha & Definições</em>) e apagamento (botão <em>Apagar a minha conta</em>). Tens ainda o direito de apresentar reclamação junto da <strong>CNPD</strong> (<a href="https://www.cnpd.pt" target="_blank" rel="noopener" style="color:var(--accent)">cnpd.pt</a>).</p>
+    `;
+  }
+  if (tab === 'rights') {
+    return `
+      <p><strong>1. Estatuto dos Profissionais da Área da Cultura (DL n.º 105/2021):</strong> Os técnicos de espetáculos e audiovisual podem inscrever-se no <strong>RPAC</strong> (<a href="https://www.igac.gov.pt" target="_blank" rel="noopener" style="color:var(--accent)">IGAC</a>) para aceder ao regime contributivo especial e ao subsídio de suspensão de atividade. As produtoras têm o dever legal de cumprir as comunicações obrigatórias à Segurança Social e evitar falsos recibos verdes.</p>
+      <p><strong>2. Seguro de Acidentes de Trabalho (Obrigatório):</strong> Em Portugal, todos os trabalhadores independentes são obrigados por lei a possuir <strong>Seguro de Acidentes de Trabalho</strong> válido — especialmente crítico em funções como Rigging, Montagem, Iluminação e Som.</p>
+      <p><strong>3. Faturação Oficial (Autoridade Tributária):</strong> Os extratos, relatórios e PDFs gerados pela Freework são meramente informativos para controlo de gestão e <strong>não substituem a emissão de Fatura-Recibo (Recibo Verde)</strong> no Portal das Finanças ou em software certificado pela AT.</p>
+      <p><strong>4. Direitos de Autor e Imagem (CDADC):</strong> O acordo de um cachet técnico não implica cedência automática de direitos de autor ou de imagem, salvo acordo escrito específico entre as partes.</p>
+      <p><strong>5. Sindicatos e Apoio Jurídico do Setor:</strong></p>
+      <ul style="margin:6px 0 0 18px;padding:0">
+        <li><strong>CENA-STE</strong> (Sindicato dos Trabalhadores de Espetáculos, do Audiovisual e dos Músicos): <a href="https://www.cena-ste.org" target="_blank" rel="noopener" style="color:var(--accent)">cena-ste.org</a></li>
+        <li><strong>SINTTAV</strong> (Sindicato Nacional dos Trabalhadores das Telecomunicações e Audiovisual): <a href="https://sinttav.pt" target="_blank" rel="noopener" style="color:var(--accent)">sinttav.pt</a></li>
+        <li><strong>ACT</strong> (Autoridade para as Condições do Trabalho): <a href="https://www.act.gov.pt" target="_blank" rel="noopener" style="color:var(--accent)">act.gov.pt</a></li>
+      </ul>
+    `;
+  }
+  return `
+    <p><strong>1. Natureza da Plataforma (Art. 12.º-A do Código do Trabalho):</strong> A <strong>Freework</strong> é uma ferramenta tecnológica de gestão de escalas, disponibilidade e contacto direto entre técnicos independentes e produtoras audiovisuais. A Freework <strong>não é entidade empregadora</strong>, não é Empresa de Trabalho Temporário (ETT) e não intervém na execução técnica dos serviços.</p>
+    <p><strong>2. Autonomia Total e Liberdade de Cachets:</strong> A Freework não fixa preços, tabelas obrigatórias nem limites mínimos ou máximos de cachets. Todos os valores, horários e condições são negociados de forma 100% livre e direta entre técnico e empresa. Nenhum utilizador é penalizado por recusar propostas ou bloquear datas na sua agenda.</p>
+    <p><strong>3. Moderação, Avaliações e Recurso (DSA — Reg. UE 2022/2065 e Lei n.º 12-A/2026):</strong> As contas só podem ser suspensas pelo Backoffice em caso de violação grave destes Termos (fraude, abuso, falsidade ou conteúdo ilícito), nunca por recusa de trabalhos. Em caso de suspensão ou avaliação abusiva/difamatória, o utilizador tem direito a receber fundamentação escrita e a recorrer gratuitamente através de <a href="mailto:joaobrito.ld@gmail.com" style="color:var(--accent)">joaobrito.ld@gmail.com</a>.</p>
+    <p><strong>4. Responsabilidade Fiscal e Legal:</strong> Cada utilizador (técnico ou empresa) é integralmente responsável pelo cumprimento das suas obrigações fiscais (AT), contributivas (Segurança Social), contratuais e de seguros obrigatórios.</p>
+  `;
 }
 
 // ============================================================
@@ -538,6 +613,13 @@ function render() {
           <div class="mono" style="font-size:10.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(user.email)}</div>
         </div>
         <button class="btn btn-outline btn-xs" id="btn-sign-out" style="width:100%">${ICON.logout} Terminar sessão</button>
+        <div style="display:flex;justify-content:center;gap:8px;margin-top:6px;font-size:10.5px;color:var(--ink-muted)">
+          <a href="#" data-open-legal="terms" style="color:inherit;text-decoration:underline">Termos</a>
+          <span>·</span>
+          <a href="#" data-open-legal="privacy" style="color:inherit;text-decoration:underline">RGPD</a>
+          <span>·</span>
+          <a href="#" data-open-legal="rights" style="color:inherit;text-decoration:underline">Direitos</a>
+        </div>
       </div>
     </aside>
 
@@ -582,7 +664,7 @@ function render() {
       <main class="page">
         ${
           user.suspended
-            ? `<div class="panel" style="border-color:var(--st-danger)"><div class="panel-body" style="color:var(--st-danger);font-weight:500">Esta conta encontra-se suspensa pelo Backoffice.</div></div>`
+            ? `<div class="panel" style="border-color:var(--st-danger)"><div class="panel-body" style="color:var(--st-danger);font-weight:500">Esta conta encontra-se suspensa pelo Backoffice por violação dos Termos e Condições. Tens direito a pedir fundamentação detalhada ou recorrer gratuitamente através de <a href="mailto:joaobrito.ld@gmail.com" style="color:inherit;text-decoration:underline">joaobrito.ld@gmail.com</a>.</div></div>`
             : ''
         }
         ${renderTabContent(user)}
@@ -2049,6 +2131,9 @@ function renderReportsView(user) {
           <button class="btn btn-outline btn-xs" id="btn-export-pdf">${ICON.print} Imprimir / PDF</button>
         </div>
       </div>
+      <div style="padding:8px 16px;font-size:11.5px;color:var(--ink-muted);border-bottom:1px solid var(--border);background:var(--bg-subtle)">
+        <strong>Aviso Fiscal (AT):</strong> Este extrato e os respetivos ficheiros CSV/PDF são meramente informativos para controlo de gestão e <strong>não substituem a emissão de Fatura-Recibo (Recibo Verde)</strong> no Portal das Finanças ou em software certificado pela Autoridade Tributária.
+      </div>
       <div class="filter-bar">
         <div class="field" style="margin:0;min-width:110px">
           <label>Ano</label>
@@ -2818,6 +2903,26 @@ function renderProfileView(user) {
             <span class="mono" style="font-size:11px;color:var(--ink-muted)">
               ${user.calendarSync?.lastSyncAt ? `Sync: ${new Date(user.calendarSync.lastSyncAt).toLocaleString('pt-PT')}` : 'Sem feed externo ativo'}
             </span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" style="grid-column:1 / -1">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Privacidade (RGPD), Termos & Direitos Profissionais</div>
+            <div class="panel-desc">Controlo dos teus dados pessoais (Reg. UE 2016/679), DSA e ligações sindicais do setor AV</div>
+          </div>
+        </div>
+        <div class="panel-body" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-outline btn-xs" data-open-legal="terms">Termos e Condições</button>
+            <button type="button" class="btn btn-outline btn-xs" data-open-legal="privacy">Política de Privacidade (RGPD)</button>
+            <button type="button" class="btn btn-outline btn-xs" data-open-legal="rights">Direitos, Seguro & Sindicatos (CENA-STE / SINTTAV)</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-outline btn-xs" id="btn-export-my-data">${ICON.download} Exportar os meus dados (JSON)</button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-delete-account" style="color:var(--st-danger);border-color:var(--st-danger)">Apagar a minha conta</button>
           </div>
         </div>
       </section>
@@ -3644,6 +3749,50 @@ function bindGlobalEvents(user) {
   const btnSignOutTop = document.getElementById('btn-sign-out-top');
   if (btnSignOut) btnSignOut.onclick = handleSignOut;
   if (btnSignOutTop) btnSignOutTop.onclick = handleSignOut;
+
+  document.querySelectorAll('[data-open-legal]').forEach((el) => {
+    el.onclick = (e) => {
+      e.preventDefault();
+      openLegalModal(el.dataset.openLegal || 'terms');
+    };
+  });
+
+  const btnExportMyData = document.getElementById('btn-export-my-data');
+  if (btnExportMyData) {
+    btnExportMyData.onclick = () => {
+      const payload = store.exportPersonalData();
+      if (!payload) return;
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `freework-dados-pessoais-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Dados pessoais exportados em JSON (Art. 20.º RGPD).');
+    };
+  }
+
+  const btnDeleteAccount = document.getElementById('btn-delete-account');
+  if (btnDeleteAccount) {
+    btnDeleteAccount.onclick = async () => {
+      const ok1 = window.confirm(
+        'Tens a certeza que queres apagar a tua conta Freework? Os teus dados pessoais e agenda serão eliminados/anonimizados de forma irreversível (Art. 17.º RGPD).'
+      );
+      if (!ok1) return;
+      const typed = window.prompt('Escreve APAGAR para confirmar a eliminação definitiva da conta:');
+      if (String(typed || '').trim().toUpperCase() !== 'APAGAR') {
+        showToast('Eliminação cancelada.');
+        return;
+      }
+      const res = await store.deleteOwnAccount();
+      if (!res.ok) {
+        showToast(res.error || 'Erro ao apagar conta.');
+      } else {
+        showToast('Conta eliminada com sucesso.');
+      }
+    };
+  }
 
   const btnTheme = document.getElementById('btn-theme');
   if (btnTheme) {
