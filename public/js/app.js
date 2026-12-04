@@ -35,7 +35,9 @@ const ICON = {
   chevR: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
   close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
   search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
-  logout: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`
+  logout: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+  eye: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  eyeOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`
 };
 
 const savedTheme = localStorage.getItem('freework_theme') || 'dark';
@@ -185,6 +187,8 @@ function getNavItems(user) {
 function renderAuthScreen() {
   const isSignup = ui.authMode === 'signup';
   const isReset = ui.authMode === 'reset';
+  const rememberedEmail = localStorage.getItem('freework_remember_email') || '';
+  const rememberChecked = Boolean(rememberedEmail);
 
   return `
     <div class="auth-shell">
@@ -277,7 +281,12 @@ function renderAuthScreen() {
                     </div>
                     <div class="field">
                       <label>Palavra-passe (mín. 6)</label>
-                      <input class="control" type="password" name="password" required minlength="6" placeholder="••••••••" autocomplete="new-password" />
+                      <div class="password-wrap">
+                        <input class="control" type="password" name="password" required minlength="6" placeholder="••••••••" autocomplete="new-password" />
+                        <button type="button" class="password-toggle" data-toggle-password aria-label="Mostrar palavra-passe" title="Mostrar palavra-passe">
+                          ${ICON.eye}
+                        </button>
+                      </div>
                     </div>
                   </div>
                   <div class="field-grid">
@@ -299,18 +308,27 @@ function renderAuthScreen() {
               : `<form id="form-auth-login">
                   <div class="field">
                     <label>Email</label>
-                    <input class="control" type="email" name="email" required placeholder="nome@exemplo.pt" autocomplete="email" />
+                    <input class="control" type="email" name="email" required value="${esc(rememberedEmail)}" placeholder="nome@exemplo.pt" autocomplete="email" />
                   </div>
                   <div class="field">
                     <label>Palavra-passe</label>
-                    <input class="control" type="password" name="password" required placeholder="••••••••" autocomplete="current-password" />
+                    <div class="password-wrap">
+                      <input class="control" type="password" name="password" required placeholder="••••••••" autocomplete="current-password" />
+                      <button type="button" class="password-toggle" data-toggle-password aria-label="Mostrar palavra-passe" title="Mostrar palavra-passe">
+                        ${ICON.eye}
+                      </button>
+                    </div>
                   </div>
-                  <button class="btn btn-solid" style="width:100%;margin-top:4px" type="submit" ${ui.authBusy ? 'disabled' : ''}>
-                    ${ui.authBusy ? 'A entrar...' : 'Entrar'}
-                  </button>
-                  <div style="margin-top:12px;text-align:center">
+                  <div class="auth-options-row">
+                    <label class="auth-remember">
+                      <input type="checkbox" name="remember" ${rememberChecked ? 'checked' : ''} />
+                      <span>Lembrar o meu login</span>
+                    </label>
                     <button type="button" class="btn-link" data-auth-mode="reset">Esqueci-me da palavra-passe</button>
                   </div>
+                  <button class="btn btn-solid" style="width:100%" type="submit" ${ui.authBusy ? 'disabled' : ''}>
+                    ${ui.authBusy ? 'A entrar...' : 'Entrar'}
+                  </button>
                 </form>`
           }
         </div>
@@ -339,16 +357,36 @@ function bindAuthEvents() {
     };
   });
 
+  document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+    btn.onclick = () => {
+      const input = btn.parentElement?.querySelector('input');
+      if (!input) return;
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      btn.innerHTML = showing ? ICON.eye : ICON.eyeOff;
+      const label = showing ? 'Mostrar palavra-passe' : 'Ocultar palavra-passe';
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+    };
+  });
+
   const loginForm = document.getElementById('form-auth-login');
   if (loginForm) {
     loginForm.onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const email = String(fd.get('email') || '').trim();
+      const remember = fd.get('remember') === 'on';
+      if (remember && email) {
+        localStorage.setItem('freework_remember_email', email);
+      } else {
+        localStorage.removeItem('freework_remember_email');
+      }
       ui.authBusy = true;
       ui.authError = '';
       ui.authMessage = '';
       render();
-      const res = await store.signIn(fd.get('email'), fd.get('password'));
+      const res = await store.signIn(email, fd.get('password'));
       ui.authBusy = false;
       if (!res.ok) {
         ui.authError = res.error === 'Invalid login credentials' ? 'Email ou palavra-passe incorretos.' : res.error;
