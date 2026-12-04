@@ -2205,20 +2205,23 @@ function renderReportsView(user) {
                       const amount = b.status === 'negotiating' ? lp?.totalGross || 0 : b.agreedGrossAmount || 0;
                       const bill = b.agreedBreakdown?.billing;
                       let actionHtml = '—';
+                      const pdfLinkHtml = bill?.receiptFileDataUrl
+                        ? `<a class="btn btn-outline btn-xs" href="${esc(bill.receiptFileDataUrl)}" download="${esc(bill.receiptFileName || 'recibo.pdf')}" title="Descarregar PDF do recibo">${ICON.download} PDF</a>`
+                        : '';
                       if (b.status !== 'negotiating') {
                         if (user.role === 'technician') {
                           if (!bill || bill.status === 'pending') {
                             actionHtml = `<button class="btn btn-solid btn-xs" data-open-billing="${b.id}">Enviar Recibo</button>`;
                           } else if (bill.status === 'receipt_sent') {
-                            actionHtml = `<button class="btn btn-outline btn-xs" data-open-billing="${b.id}">Ver / Reenviar</button>`;
+                            actionHtml = `<div style="display:flex;gap:6px;flex-wrap:wrap">${pdfLinkHtml}<button class="btn btn-outline btn-xs" data-open-billing="${b.id}">Ver / Reenviar</button></div>`;
                           } else {
-                            actionHtml = `<span class="mono" style="font-size:11px;color:var(--st-free)">Liquidado</span>`;
+                            actionHtml = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${pdfLinkHtml}<span class="mono" style="font-size:11px;color:var(--st-free)">Liquidado</span></div>`;
                           }
                         } else {
                           if (bill?.status === 'receipt_sent') {
-                            actionHtml = `<button class="btn btn-approve btn-xs" data-mark-paid="${b.id}">Marcar Pago</button>`;
+                            actionHtml = `<div style="display:flex;gap:6px;flex-wrap:wrap">${pdfLinkHtml}<button class="btn btn-approve btn-xs" data-mark-paid="${b.id}">Marcar Pago</button></div>`;
                           } else if (bill?.status === 'paid') {
-                            actionHtml = `<span class="mono" style="font-size:11px;color:var(--st-free)">Pago</span>`;
+                            actionHtml = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${pdfLinkHtml}<span class="mono" style="font-size:11px;color:var(--st-free)">Pago</span></div>`;
                           } else {
                             actionHtml = `<span class="mono" style="font-size:11px;color:var(--ink-muted)">Sem recibo</span>`;
                           }
@@ -2267,6 +2270,18 @@ function openBillingReceiptModal(booking, user) {
         <input class="control mono" name="receiptRef" value="${esc(bill.receiptRef || '')}" placeholder="Ex.: FR 2026/042" />
       </div>
       <div class="field">
+        <label>Importar PDF do Recibo (máx. 3 MB)</label>
+        <input class="control" type="file" name="receiptPdf" accept="application/pdf,.pdf" />
+        ${
+          bill.receiptFileName && bill.receiptFileDataUrl
+            ? `<div style="margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px">
+                 <span class="mono" style="color:var(--ink-secondary)">Anexo atual: ${esc(bill.receiptFileName)}</span>
+                 <a class="btn btn-outline btn-xs" href="${esc(bill.receiptFileDataUrl)}" download="${esc(bill.receiptFileName)}">${ICON.download} Descarregar PDF</a>
+               </div>`
+            : `<div style="margin-top:4px;font-size:11.5px;color:var(--ink-muted)">O PDF fica guardado na plataforma e disponível para a empresa no extrato.</div>`
+        }
+      </div>
+      <div class="field">
         <label>Notas / IBAN / Link do Recibo (opcional)</label>
         <textarea class="control" rows="2" name="notes" placeholder="Ex.: Recibo emitido no Portal das Finanças. IBAN PT50...">${esc(bill.notes || '')}</textarea>
       </div>
@@ -2284,11 +2299,36 @@ function openBillingReceiptModal(booking, user) {
     const receiptEmail = String(fd.get('receiptEmail') || '').trim();
     const receiptRef = String(fd.get('receiptRef') || '').trim();
     const notes = String(fd.get('notes') || '').trim();
+    const fileInput = e.target.querySelector('input[name="receiptPdf"]');
+    const pdfFile = fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+
+    let receiptFileName;
+    let receiptFileDataUrl;
+    if (pdfFile) {
+      if (!pdfFile.name.toLowerCase().endsWith('.pdf') && pdfFile.type !== 'application/pdf') {
+        showToast('Seleciona um ficheiro PDF válido (.pdf).');
+        return;
+      }
+      if (pdfFile.size > 3 * 1024 * 1024) {
+        showToast('O PDF excede o limite de 3 MB.');
+        return;
+      }
+      receiptFileName = pdfFile.name;
+      receiptFileDataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Erro ao ler PDF'));
+        reader.readAsDataURL(pdfFile);
+      });
+    }
+
     const res = await store.updateBookingBilling(booking.id, user.id, {
       status: 'receipt_sent',
       receiptEmail,
       receiptRef,
-      notes
+      notes,
+      receiptFileName,
+      receiptFileDataUrl
     });
     if (!res.ok) {
       showToast(res.error || 'Erro ao registar faturação.');
