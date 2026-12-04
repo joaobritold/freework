@@ -196,33 +196,53 @@ class FreeworkStore {
   }
 
   async init() {
-    const { data, error } = await supabase.auth.getSession();
-    if (!error && data?.session) {
-      this.state.session = data.session;
+    const failsafe = setTimeout(() => {
+      if (!this.state.ready) {
+        this.state.ready = true;
+        this.notify();
+      }
+    }, 5000);
+
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (!error && data?.session) {
+        this.state.session = data.session;
+        await this.loadAll();
+        this._startRealtime();
+      }
+    } catch (err) {
+      console.error('Erro ao iniciar sessão Supabase:', err);
+    } finally {
+      clearTimeout(failsafe);
+      this.state.ready = true;
+      this.notify();
+    }
+
+    supabase.auth.onAuthStateChange((event, session) => {
+      // Defer async work outside the auth lock to avoid supabase-js v2 Web Lock deadlocks
+      setTimeout(() => {
+        this._handleAuthChange(event, session);
+      }, 0);
+    });
+  }
+
+  async _handleAuthChange(event, session) {
+    if (event === 'SIGNED_OUT' || !session) {
+      this._stopRealtime();
+      this.state = createEmptyState();
+      this.state.ready = true;
+      this.notify();
+      return;
+    }
+
+    const prevUid = this.state.session?.user?.id;
+    this.state.session = session;
+    if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || prevUid !== session.user.id || !this.state.currentUser) {
       await this.loadAll();
       this._startRealtime();
     }
     this.state.ready = true;
     this.notify();
-
-    supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_OUT' || !session) {
-        this._stopRealtime();
-        this.state = createEmptyState();
-        this.state.ready = true;
-        this.notify();
-        return;
-      }
-
-      const prevUid = this.state.session?.user?.id;
-      this.state.session = session;
-      if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || prevUid !== session.user.id) {
-        await this.loadAll();
-        this._startRealtime();
-      }
-      this.state.ready = true;
-      this.notify();
-    });
   }
 
   _startRealtime() {
@@ -258,101 +278,105 @@ class FreeworkStore {
     this.state.loading = true;
     const prevNotifIds = new Set(this.state.notifications.map((n) => n.id));
 
-    const [
-      profilesRes,
-      jobsRes,
-      bookingsRes,
-      calRes,
-      myRatingsRes,
-      notifsRes,
-      busyRes,
-      ratingSumRes,
-      slotFillRes,
-      historiesRes
-    ] = await Promise.all([
-      supabase.from('profiles').select('*').order('created_at', { ascending: true }),
-      supabase.from('jobs').select('*').order('created_at', { ascending: false }),
-      supabase.from('bookings').select('*').order('created_at', { ascending: false }),
-      supabase.from('calendar_events').select('*').order('event_date', { ascending: true }),
-      supabase.from('ratings').select('booking_id').eq('rater_id', uid),
-      supabase.from('notifications').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(40),
-      supabase.rpc('get_technician_busy_dates'),
-      supabase.rpc('get_rating_summaries'),
-      supabase.rpc('get_slot_fill_counts'),
-      supabase.rpc('get_public_company_histories')
-    ]);
-
-    const users = (profilesRes.data || []).map(mapProfile);
-    const currentUser = users.find((u) => u.id === uid) || null;
-
-    this.state.users = users;
-    this.state.currentUser = currentUser;
-    this.state.jobs = (jobsRes.data || []).map(mapJob);
-    this.state.bookings = (bookingsRes.data || []).map(mapBooking);
-    this.state.calendarEvents = (calRes.data || []).map(mapCalendarEvent);
-    this.state.myRatedBookingIds = new Set((myRatingsRes.data || []).map((r) => r.booking_id));
-    this.state.notifications = (notifsRes.data || []).map(mapNotification);
-
-    const busyMap = new Map();
-    for (const row of busyRes.data || []) {
-      if (!busyMap.has(row.user_id)) busyMap.set(row.user_id, new Set());
-      busyMap.get(row.user_id).add(row.busy_date);
-    }
-    this.state.busyDatesByTech = busyMap;
-
-    const ratingMap = new Map();
-    for (const row of ratingSumRes.data || []) {
-      ratingMap.set(row.target_id, {
-        average: row.average !== null ? Number(row.average) : null,
-        count: Number(row.rating_count || 0),
-        lowCount: Number(row.low_count || 0),
-        criteriaAvg: row.criteria_avg || {}
-      });
-    }
-    this.state.ratingSummaries = ratingMap;
-
-    const fillMap = new Map();
-    for (const row of slotFillRes.data || []) {
-      fillMap.set(`${row.job_id}|${row.slot_id}`, Number(row.closed_count || 0));
-    }
-    this.state.slotFillCounts = fillMap;
-
-    const histMap = new Map();
-    for (const row of historiesRes.data || []) {
-      if (!histMap.has(row.technician_id)) histMap.set(row.technician_id, []);
-      histMap.get(row.technician_id).push(row.company_name);
-    }
-    this.state.publicHistories = histMap;
-
-    // Backoffice data only loaded for admin
-    if (currentUser?.role === 'admin' && currentUser.email.toLowerCase() === ADMIN_EMAIL) {
-      const [alertsRes, emailLogsRes] = await Promise.all([
-        supabase.from('backoffice_alerts').select('*').order('created_at', { ascending: false }),
-        supabase.from('email_logs').select('*').order('sent_at', { ascending: false }).limit(100)
+    try {
+      const [
+        profilesRes,
+        jobsRes,
+        bookingsRes,
+        calRes,
+        myRatingsRes,
+        notifsRes,
+        busyRes,
+        ratingSumRes,
+        slotFillRes,
+        historiesRes
+      ] = await Promise.all([
+        supabase.from('profiles').select('*').order('created_at', { ascending: true }),
+        supabase.from('jobs').select('*').order('created_at', { ascending: false }),
+        supabase.from('bookings').select('*').order('created_at', { ascending: false }),
+        supabase.from('calendar_events').select('*').order('event_date', { ascending: true }),
+        supabase.from('ratings').select('booking_id').eq('rater_id', uid),
+        supabase.from('notifications').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(40),
+        supabase.rpc('get_technician_busy_dates'),
+        supabase.rpc('get_rating_summaries'),
+        supabase.rpc('get_slot_fill_counts'),
+        supabase.rpc('get_public_company_histories')
       ]);
-      this.state.backofficeAlerts = (alertsRes.data || []).map(mapAlert);
-      this.state.emailLogs = (emailLogsRes.data || []).map(mapEmailLog);
-    } else {
-      this.state.backofficeAlerts = [];
-      this.state.emailLogs = [];
-    }
 
-    // Native push notification for new unread alerts
-    if (
-      prevNotifIds.size > 0 &&
-      typeof Notification !== 'undefined' &&
-      Notification.permission === 'granted'
-    ) {
-      const fresh = this.state.notifications.find((n) => !n.read && !prevNotifIds.has(n.id));
-      if (fresh) {
-        try {
-          new Notification(fresh.title, { body: fresh.body, icon: './icon.svg' });
-        } catch (_) {}
+      const users = (profilesRes.data || []).map(mapProfile);
+      const currentUser = users.find((u) => u.id === uid) || null;
+
+      this.state.users = users;
+      this.state.currentUser = currentUser;
+      this.state.jobs = (jobsRes.data || []).map(mapJob);
+      this.state.bookings = (bookingsRes.data || []).map(mapBooking);
+      this.state.calendarEvents = (calRes.data || []).map(mapCalendarEvent);
+      this.state.myRatedBookingIds = new Set((myRatingsRes.data || []).map((r) => r.booking_id));
+      this.state.notifications = (notifsRes.data || []).map(mapNotification);
+
+      const busyMap = new Map();
+      for (const row of busyRes.data || []) {
+        if (!busyMap.has(row.user_id)) busyMap.set(row.user_id, new Set());
+        busyMap.get(row.user_id).add(row.busy_date);
       }
-    }
+      this.state.busyDatesByTech = busyMap;
 
-    this.state.loading = false;
-    this.notify();
+      const ratingMap = new Map();
+      for (const row of ratingSumRes.data || []) {
+        ratingMap.set(row.target_id, {
+          average: row.average !== null ? Number(row.average) : null,
+          count: Number(row.rating_count || 0),
+          lowCount: Number(row.low_count || 0),
+          criteriaAvg: row.criteria_avg || {}
+        });
+      }
+      this.state.ratingSummaries = ratingMap;
+
+      const fillMap = new Map();
+      for (const row of slotFillRes.data || []) {
+        fillMap.set(`${row.job_id}|${row.slot_id}`, Number(row.closed_count || 0));
+      }
+      this.state.slotFillCounts = fillMap;
+
+      const histMap = new Map();
+      for (const row of historiesRes.data || []) {
+        if (!histMap.has(row.technician_id)) histMap.set(row.technician_id, []);
+        histMap.get(row.technician_id).push(row.company_name);
+      }
+      this.state.publicHistories = histMap;
+
+      // Backoffice data only loaded for admin
+      if (currentUser?.role === 'admin' && currentUser.email.toLowerCase() === ADMIN_EMAIL) {
+        const [alertsRes, emailLogsRes] = await Promise.all([
+          supabase.from('backoffice_alerts').select('*').order('created_at', { ascending: false }),
+          supabase.from('email_logs').select('*').order('sent_at', { ascending: false }).limit(100)
+        ]);
+        this.state.backofficeAlerts = (alertsRes.data || []).map(mapAlert);
+        this.state.emailLogs = (emailLogsRes.data || []).map(mapEmailLog);
+      } else {
+        this.state.backofficeAlerts = [];
+        this.state.emailLogs = [];
+      }
+
+      // Native push notification for new unread alerts
+      if (
+        prevNotifIds.size > 0 &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        const fresh = this.state.notifications.find((n) => !n.read && !prevNotifIds.has(n.id));
+        if (fresh) {
+          try {
+            new Notification(fresh.title, { body: fresh.body, icon: './icon.svg' });
+          } catch (_) {}
+        }
+      }
+    } catch (err) {
+      console.error('Erro ao carregar dados do Supabase:', err);
+    } finally {
+      this.state.loading = false;
+      this.notify();
+    }
   }
 
   // ============================================================
