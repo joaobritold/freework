@@ -1,6 +1,17 @@
 // Motor de dados de produção da Freework — Supabase Auth + Postgres + RLS + Realtime
 import { supabase, ADMIN_EMAIL } from './supabaseClient.js';
 
+const _initialUrlParams = new URLSearchParams(window.location.search);
+const _initialHashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+const _hasAuthError = _initialUrlParams.has('error') || _initialHashParams.has('error');
+const _isEmailConfirmationRedirect =
+  !_hasAuthError &&
+  (_initialUrlParams.get('confirmed') === '1' ||
+    _initialHashParams.get('type') === 'signup' ||
+    _initialHashParams.get('type') === 'email' ||
+    _initialUrlParams.get('type') === 'signup' ||
+    _initialUrlParams.get('type') === 'email');
+
 export const SPECIALTIES = [
   'Som FOH',
   'Som Monitores',
@@ -164,6 +175,7 @@ function createEmptyState() {
   return {
     ready: false,
     loading: false,
+    emailConfirmedNotice: false,
     session: null,
     currentUser: null,
     users: [],
@@ -187,6 +199,7 @@ class FreeworkStore {
     this.listeners = new Set();
     this._realtimeChannel = null;
     this._reloadTimer = null;
+    this._handlingEmailConfirmation = _isEmailConfirmationRedirect;
   }
 
   subscribe(fn) {
@@ -215,7 +228,17 @@ class FreeworkStore {
 
     try {
       const { data, error } = await supabase.auth.getSession();
-      if (!error && data?.session) {
+      if (this._handlingEmailConfirmation) {
+        if (data?.session) {
+          await supabase.auth.signOut();
+        }
+        this._handlingEmailConfirmation = false;
+        this.state = createEmptyState();
+        this.state.emailConfirmedNotice = true;
+        if (window.history?.replaceState) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      } else if (!error && data?.session) {
         this.state.session = data.session;
         await this.loadAll();
         this._startRealtime();
@@ -230,9 +253,14 @@ class FreeworkStore {
   }
 
   async _handleAuthChange(event, session) {
+    if (this._handlingEmailConfirmation) {
+      return;
+    }
     if (event === 'SIGNED_OUT' || !session) {
       this._stopRealtime();
+      const keepNotice = this.state.emailConfirmedNotice;
       this.state = createEmptyState();
+      this.state.emailConfirmedNotice = keepNotice;
       this.state.ready = true;
       this.notify();
       return;
@@ -406,7 +434,7 @@ class FreeworkStore {
       email: cleanEmail,
       password,
       options: {
-        emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
+        emailRedirectTo: `${window.location.origin}${window.location.pathname}?confirmed=1`,
         data: {
           role: role === 'company' ? 'company' : 'technician',
           name: String(name || '').trim(),

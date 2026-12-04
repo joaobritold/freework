@@ -423,6 +423,12 @@ function render() {
 
   const user = store.getCurrentUser();
   if (!store.state.session || !user) {
+    if (store.state.emailConfirmedNotice) {
+      ui.authMode = 'login';
+      ui.authError = '';
+      ui.authMessage = 'Email confirmado com sucesso! Já podes entrar com a tua conta.';
+      store.state.emailConfirmedNotice = false;
+    }
     appEl.innerHTML = renderAuthScreen();
     bindAuthEvents();
     return;
