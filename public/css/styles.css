@@ -861,12 +861,17 @@ table.ledger tr.clickable:hover td {
   gap: 12px;
 }
 
+.neg-stream > * {
+  flex-shrink: 0;
+}
+
 /* Folha de Proposta Comercial (Real Invoice/Call-Sheet Look) */
 .quote-sheet {
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
   background: var(--bg-app);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .quote-sheet.accepted {
