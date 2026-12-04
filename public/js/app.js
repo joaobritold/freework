@@ -1562,79 +1562,167 @@ function renderChatView(user) {
           </div>
 
           <div class="neg-stream">
-            ${active.proposals
-              .map((p) => {
-                const sender = store.getUserById(p.senderId);
-                return `
-                  <div class="quote-sheet ${p.status === 'accepted' ? 'accepted' : ''}">
-                    <div class="quote-head">
-                      <span><strong>Proposta Comercial</strong> · ${esc(sender?.name)}</span>
-                      <span class="mono" style="font-size:11px;color:var(--ink-secondary)">
-                        ${
-                          p.status === 'accepted'
-                            ? 'ACEITE POR AMBOS · DATA FECHADA'
-                            : p.status === 'pending'
-                            ? (p.acceptedBy || []).length === 1
-                              ? '1/2 ACEITE · AGUARDA OUTRA PARTE'
-                              : 'PENDENTE (0/2)'
-                            : p.status === 'countered'
-                            ? 'SUBSTITUÍDA'
-                            : 'RECUSADA'
-                        }
-                      </span>
-                    </div>
-                    <div class="quote-lines">
-                      <div class="quote-line">
-                        <span>Cachet diário (${p.daysCount} dia(s) × ${formatCurrency(p.dailyRate)})</span>
-                        <span class="mono">${formatCurrency(p.dailyRate * p.daysCount)}</span>
+            ${
+              active.status === 'confirmed' || active.status === 'completed_event'
+                ? (() => {
+                    const acceptedProp = active.proposals.find((p) => p.status === 'accepted') || latestProp;
+                    return `
+                    <div class="quote-sheet accepted">
+                      <div class="quote-head">
+                        <span><strong>${active.status === 'completed_event' ? 'Ficha da Data Concluída' : 'Ficha da Data Confirmada'}</strong></span>
+                        ${renderStatusTag(active.status)}
                       </div>
-                      ${(p.extras || [])
-                        .map(
-                          (ex) => `
+                      <div class="quote-lines" style="gap:8px;padding:14px">
                         <div class="quote-line">
-                          <span>Extra: ${esc(ex.label)}</span>
-                          <span class="mono">${formatCurrency(ex.amount)}</span>
-                        </div>`
-                        )
-                        .join('')}
-                      <div class="quote-total">
-                        <span>Valor Bruto (pago pela entidade)</span>
-                        <span class="mono">${formatCurrency(p.totalGross)}</span>
+                          <span>Evento</span>
+                          <strong>${esc(job?.title || 'Trabalho')}</strong>
+                        </div>
+                        <div class="quote-line">
+                          <span>Local / Distrito</span>
+                          <span>${esc(job?.location || '—')}${job?.district ? ` · ${esc(job.district)}` : ''}</span>
+                        </div>
+                        <div class="quote-line">
+                          <span>Datas (${active.dates.length} dia(s))</span>
+                          <span class="mono">${active.dates.map(formatDatePT).join(', ')}</span>
+                        </div>
+                        ${
+                          job?.startTime || job?.endTime
+                            ? `<div class="quote-line">
+                                 <span>Horário Previsto</span>
+                                 <span class="mono">${esc(job?.startTime || '—')} – ${esc(job?.endTime || '—')}</span>
+                               </div>`
+                            : ''
+                        }
+                        <div class="quote-line">
+                          <span>Função & Regime</span>
+                          <span>${esc(active.role)} · ${active.regime === 'continuous' ? 'Bloco contínuo' : 'Dias flexíveis'}</span>
+                        </div>
+                        <div class="quote-line">
+                          <span>${user.role === 'company' ? 'Técnico Confirmado' : 'Entidade / Produtora'}</span>
+                          <span><strong>${esc(other?.name || '—')}</strong></span>
+                        </div>
+                        ${
+                          other?.phone || other?.email
+                            ? `<div class="quote-line">
+                                 <span>Contactos Diretos</span>
+                                 <span class="mono" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end">
+                                   ${other?.phone ? `<a href="tel:${esc(other.phone)}" style="color:var(--ink);text-decoration:underline">${esc(other.phone)}</a>` : ''}
+                                   ${other?.email ? `<a href="mailto:${esc(other.email)}" style="color:var(--ink);text-decoration:underline">${esc(other.email)}</a>` : ''}
+                                 </span>
+                               </div>`
+                            : ''
+                        }
+                        <div class="quote-total">
+                          <span>Valor Bruto Acordado</span>
+                          <span class="mono">${formatCurrency(active.agreedGrossAmount || acceptedProp?.totalGross || 0)}</span>
+                        </div>
+                        ${
+                          job?.description
+                            ? `<div style="margin-top:6px;padding-top:8px;border-top:1px solid var(--border)">
+                                 <div style="font-size:11px;font-weight:600;color:var(--ink-muted);text-transform:uppercase;margin-bottom:4px">Descritivo / Notas de Operação</div>
+                                 <div style="font-size:12.5px;color:var(--ink-secondary);white-space:pre-line">${esc(job.description)}</div>
+                               </div>`
+                            : ''
+                        }
                       </div>
-                      ${p.note ? `<div style="margin-top:4px;font-size:12px;color:var(--ink-muted)">Obs: ${esc(p.note)}</div>` : ''}
                     </div>
-                    ${
-                      canRespondProp && p.id === latestProp.id
-                        ? `<div class="quote-actions">
-                             <button class="btn btn-approve btn-xs" data-accept-prop="${active.id}|${p.id}">${(p.acceptedBy || []).length === 1 ? 'Aceitar & Fechar Data' : 'Aceitar Proposta'}</button>
-                             <button class="btn btn-outline btn-xs" id="btn-counter-inline">Contra-propor</button>
-                             <button class="btn btn-danger btn-xs" data-decline-booking="${active.id}">Recusar</button>
-                           </div>`
-                        : p.status === 'pending' && p.id === latestProp.id && userAcceptedLatest
-                        ? `<div class="quote-actions" style="justify-content:space-between;align-items:center">
-                             <span class="mono" style="font-size:11px;color:var(--st-option)">Já aceitaste — a aguardar confirmação da outra parte.</span>
-                             <button class="btn btn-danger btn-xs" data-decline-booking="${active.id}">Recusar</button>
-                           </div>`
-                        : ''
-                    }
-                  </div>`;
-              })
-              .join('')}
 
-            ${active.messages
-              .map((m) => {
-                if (m.type === 'system') {
-                  return `<div class="chat-log-line">${esc(m.text)}</div>`;
-                }
-                const isMe = m.senderId === user.id;
-                const sender = store.getUserById(m.senderId);
-                return `
-                  <div class="chat-msg ${isMe ? 'mine' : 'other'}">
-                    <div class="chat-meta">${esc(sender?.name)} · ${new Date(m.createdAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</div>
-                    <div>${esc(m.text)}</div>
-                  </div>`;
-              })
-              .join('')}
+                    <details style="border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg-subtle);padding:8px 12px">
+                      <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--ink-secondary)">
+                        Ver histórico de negociação e mensagens (${active.messages.length})
+                      </summary>
+                      <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+                        ${active.messages
+                          .map((m) => {
+                            if (m.type === 'system') {
+                              return `<div class="chat-log-line">${esc(m.text)}</div>`;
+                            }
+                            const isMe = m.senderId === user.id;
+                            const sender = store.getUserById(m.senderId);
+                            return `
+                              <div class="chat-msg ${isMe ? 'mine' : 'other'}">
+                                <div class="chat-meta">${esc(sender?.name)} · ${new Date(m.createdAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</div>
+                                <div>${esc(m.text)}</div>
+                              </div>`;
+                          })
+                          .join('')}
+                      </div>
+                    </details>`;
+                  })()
+                : `${active.proposals
+                    .map((p) => {
+                      const sender = store.getUserById(p.senderId);
+                      return `
+                        <div class="quote-sheet ${p.status === 'accepted' ? 'accepted' : ''}">
+                          <div class="quote-head">
+                            <span><strong>Proposta Comercial</strong> · ${esc(sender?.name)}</span>
+                            <span class="mono" style="font-size:11px;color:var(--ink-secondary)">
+                              ${
+                                p.status === 'accepted'
+                                  ? 'ACEITE POR AMBOS · DATA FECHADA'
+                                  : p.status === 'pending'
+                                  ? (p.acceptedBy || []).length === 1
+                                    ? '1/2 ACEITE · AGUARDA OUTRA PARTE'
+                                    : 'PENDENTE (0/2)'
+                                  : p.status === 'countered'
+                                  ? 'SUBSTITUÍDA'
+                                  : 'RECUSADA'
+                              }
+                            </span>
+                          </div>
+                          <div class="quote-lines">
+                            <div class="quote-line">
+                              <span>Cachet diário (${p.daysCount} dia(s) × ${formatCurrency(p.dailyRate)})</span>
+                              <span class="mono">${formatCurrency(p.dailyRate * p.daysCount)}</span>
+                            </div>
+                            ${(p.extras || [])
+                              .map(
+                                (ex) => `
+                              <div class="quote-line">
+                                <span>Extra: ${esc(ex.label)}</span>
+                                <span class="mono">${formatCurrency(ex.amount)}</span>
+                              </div>`
+                              )
+                              .join('')}
+                            <div class="quote-total">
+                              <span>Valor Bruto (pago pela entidade)</span>
+                              <span class="mono">${formatCurrency(p.totalGross)}</span>
+                            </div>
+                            ${p.note ? `<div style="margin-top:4px;font-size:12px;color:var(--ink-muted)">Obs: ${esc(p.note)}</div>` : ''}
+                          </div>
+                          ${
+                            canRespondProp && p.id === latestProp.id
+                              ? `<div class="quote-actions">
+                                   <button class="btn btn-approve btn-xs" data-accept-prop="${active.id}|${p.id}">${(p.acceptedBy || []).length === 1 ? 'Aceitar & Fechar Data' : 'Aceitar Proposta'}</button>
+                                   <button class="btn btn-outline btn-xs" id="btn-counter-inline">Contra-propor</button>
+                                   <button class="btn btn-danger btn-xs" data-decline-booking="${active.id}">Recusar</button>
+                                 </div>`
+                              : p.status === 'pending' && p.id === latestProp.id && userAcceptedLatest
+                              ? `<div class="quote-actions" style="justify-content:space-between;align-items:center">
+                                   <span class="mono" style="font-size:11px;color:var(--st-option)">Já aceitaste — a aguardar confirmação da outra parte.</span>
+                                   <button class="btn btn-danger btn-xs" data-decline-booking="${active.id}">Recusar</button>
+                                 </div>`
+                              : ''
+                          }
+                        </div>`;
+                    })
+                    .join('')}
+
+                  ${active.messages
+                    .map((m) => {
+                      if (m.type === 'system') {
+                        return `<div class="chat-log-line">${esc(m.text)}</div>`;
+                      }
+                      const isMe = m.senderId === user.id;
+                      const sender = store.getUserById(m.senderId);
+                      return `
+                        <div class="chat-msg ${isMe ? 'mine' : 'other'}">
+                          <div class="chat-meta">${esc(sender?.name)} · ${new Date(m.createdAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</div>
+                          <div>${esc(m.text)}</div>
+                        </div>`;
+                    })
+                    .join('')}`
+            }
           </div>
 
           <form class="neg-composer" id="chat-send-form">
@@ -2512,7 +2600,7 @@ function openCalendarDayModal(user, dateStr) {
                   <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">${esc(tech?.name || 'Técnico')} · <span class="mono">${formatCurrency(b.agreedGrossAmount || latestProp?.totalGross || 0)}</span></div>
                   <div style="margin-top:5px">${renderStatusTag(b.status)}</div>
                 </div>
-                <button class="btn btn-outline btn-xs" data-cal-open-booking="${b.id}">Ver Negociação</button>
+                <button class="btn btn-outline btn-xs" data-cal-open-booking="${b.id}">${b.status === 'negotiating' ? 'Ver Negociação' : 'Ver Detalhes da Data'}</button>
               </div>`;
           })
           .join('')}
@@ -2583,7 +2671,7 @@ function openCalendarDayModal(user, dateStr) {
                      <div style="font-size:11.5px;color:var(--ink-secondary)">${esc(company?.name || '')} · <span class="mono">${formatCurrency(b.agreedGrossAmount || latestProp?.totalGross || 0)}</span></div>
                      <div style="margin-top:4px">${renderStatusTag(b.status)}</div>
                    </div>
-                   <button class="btn btn-outline btn-xs" data-cal-open-booking="${b.id}">Ver Negociação</button>
+                   <button class="btn btn-outline btn-xs" data-cal-open-booking="${b.id}">${b.status === 'negotiating' ? 'Ver Negociação' : 'Ver Detalhes da Data'}</button>
                  </div>`;
                })
                .join('')}
