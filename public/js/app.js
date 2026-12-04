@@ -1957,16 +1957,17 @@ function renderBackofficeView() {
 // ============================================================
 // MODAIS
 // ============================================================
-function openCreateJobModal(company) {
+function openCreateJobModal(company, initialDate = null) {
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
   const in3 = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
 
-  let selStart = today;
-  let selEnd = in3;
+  let selStart = initialDate || today;
+  let selEnd = initialDate || in3;
   let pickingEnd = false;
-  let viewYear = now.getFullYear();
-  let viewMonth = now.getMonth();
+  const initDateObj = initialDate ? new Date(`${initialDate}T12:00:00`) : now;
+  let viewYear = initDateObj.getFullYear();
+  let viewMonth = initDateObj.getMonth();
 
   const monthNames = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -1996,7 +1997,7 @@ function openCreateJobModal(company) {
       <div class="field-grid">
         <div class="field">
           <label>Data de Início</label>
-          <input class="control mono" type="date" name="startDate" id="job-start-date" value="${today}" required />
+          <input class="control mono" type="date" name="startDate" id="job-start-date" value="${selStart}" required />
         </div>
         <div class="field">
           <label>Hora de Início Prevista</label>
@@ -2007,7 +2008,7 @@ function openCreateJobModal(company) {
       <div class="field-grid">
         <div class="field">
           <label>Data de Fim</label>
-          <input class="control mono" type="date" name="endDate" id="job-end-date" value="${in3}" required />
+          <input class="control mono" type="date" name="endDate" id="job-end-date" value="${selEnd}" required />
         </div>
         <div class="field">
           <label>Hora de Fim Prevista</label>
@@ -2428,12 +2429,110 @@ function openRatingModal(booking, currentUser) {
 }
 
 function openCalendarDayModal(user, dateStr) {
-  const dayEvents = store.state.calendarEvents.filter((e) => e.userId === user.id && e.date === dateStr);
+  if (user.role === 'company') {
+    const dayBookings = store.state.bookings.filter(
+      (b) => b.companyId === user.id && b.dates.includes(dateStr) && b.status !== 'declined'
+    );
+    const bookedJobIds = new Set(dayBookings.map((b) => b.jobId));
+    const openJobs = store.state.jobs.filter(
+      (j) => j.companyId === user.id && j.dates.includes(dateStr) && !bookedJobIds.has(j.id)
+    );
+
+    if (dayBookings.length === 0 && openJobs.length === 0) {
+      openCreateJobModal(user, dateStr);
+      return;
+    }
+
+    openModal(
+      `Trabalhos — ${formatDatePT(dateStr)}`,
+      `<div style="margin-bottom:14px">
+        ${dayBookings
+          .map((b) => {
+            const job = store.state.jobs.find((j) => j.id === b.jobId);
+            const tech = store.getUserById(b.technicianId);
+            const latestProp = b.proposals[b.proposals.length - 1];
+            return `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:8px">
+                <div>
+                  <div style="font-weight:600;font-size:13px">${esc(job?.title || 'Trabalho')} · ${esc(b.role)}</div>
+                  <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">${esc(tech?.name || 'Técnico')} · <span class="mono">${formatCurrency(b.agreedGrossAmount || latestProp?.totalGross || 0)}</span></div>
+                  <div style="margin-top:5px">${renderStatusTag(b.status)}</div>
+                </div>
+                <button class="btn btn-outline btn-xs" data-cal-open-booking="${b.id}">Ver Negociação</button>
+              </div>`;
+          })
+          .join('')}
+        ${openJobs
+          .map(
+            (j) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:8px">
+                <div>
+                  <div style="font-weight:600;font-size:13px">${esc(j.title)}</div>
+                  <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">${esc(j.location || j.district || '')}${j.startTime ? ` · <span class="mono">${j.startTime}</span>` : ''}</div>
+                  <div style="margin-top:5px"><span class="status-tag"><span class="dot dot-option"></span>Em aberto</span></div>
+                </div>
+                <button class="btn btn-outline btn-xs" data-cal-open-jobs="1">Ver Trabalho</button>
+              </div>`
+          )
+          .join('')}
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding-top:12px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Fechar</button>
+        <button type="button" class="btn btn-solid" id="btn-cal-add-job">${ICON.plus} Novo Trabalho nesta data</button>
+      </div>`
+    );
+
+    document.getElementById('modal-cancel').onclick = closeModal;
+    document.getElementById('btn-cal-add-job').onclick = () => {
+      closeModal();
+      openCreateJobModal(user, dateStr);
+    };
+    document.querySelectorAll('[data-cal-open-booking]').forEach((btn) => {
+      btn.onclick = () => {
+        ui.activeBookingId = btn.dataset.calOpenBooking;
+        ui.view = 'negotiations';
+        closeModal();
+        render();
+      };
+    });
+    document.querySelectorAll('[data-cal-open-jobs]').forEach((btn) => {
+      btn.onclick = () => {
+        ui.view = 'jobs';
+        closeModal();
+        render();
+      };
+    });
+    return;
+  }
+
+  const dayBookings = store.state.bookings.filter(
+    (b) => b.technicianId === user.id && b.dates.includes(dateStr) && b.status !== 'declined'
+  );
+  const dayEvents = store.state.calendarEvents.filter(
+    (e) => e.userId === user.id && e.date === dateStr && !e.bookingId
+  );
+
   openModal(
     `Agenda — ${formatDatePT(dateStr)}`,
     `${
-      dayEvents.length > 0
+      dayBookings.length > 0 || dayEvents.length > 0
         ? `<div style="margin-bottom:14px">
+             ${dayBookings
+               .map((b) => {
+                 const job = store.state.jobs.find((j) => j.id === b.jobId);
+                 const company = store.getUserById(b.companyId);
+                 const latestProp = b.proposals[b.proposals.length - 1];
+                 return `
+                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:6px">
+                   <div>
+                     <div style="font-weight:600;font-size:12.5px">${esc(job?.title || 'Trabalho')} · ${esc(b.role)}</div>
+                     <div style="font-size:11.5px;color:var(--ink-secondary)">${esc(company?.name || '')} · <span class="mono">${formatCurrency(b.agreedGrossAmount || latestProp?.totalGross || 0)}</span></div>
+                     <div style="margin-top:4px">${renderStatusTag(b.status)}</div>
+                   </div>
+                   <button class="btn btn-outline btn-xs" data-cal-open-booking="${b.id}">Ver Negociação</button>
+                 </div>`;
+               })
+               .join('')}
              ${dayEvents
                .map(
                  (ev) => `
@@ -2442,7 +2541,7 @@ function openCalendarDayModal(user, dateStr) {
                    <div style="font-weight:600;font-size:12.5px">${esc(ev.title)}</div>
                    <div class="mono" style="font-size:11px;color:var(--ink-muted)">${ev.grossAmount ? formatCurrency(ev.grossAmount) : 'Bloqueio de data'}</div>
                  </div>
-                 ${!ev.bookingId ? `<button class="btn btn-danger btn-xs" data-del-cal="${ev.id}">Apagar</button>` : '<span class="tech-tag">Escala App</span>'}
+                 <button class="btn btn-danger btn-xs" data-del-cal="${ev.id}">Apagar</button>
                </div>`
                )
                .join('')}
@@ -2468,6 +2567,14 @@ function openCalendarDayModal(user, dateStr) {
   );
 
   document.getElementById('modal-cancel').onclick = closeModal;
+  document.querySelectorAll('[data-cal-open-booking]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.activeBookingId = btn.dataset.calOpenBooking;
+      ui.view = 'negotiations';
+      closeModal();
+      render();
+    };
+  });
   document.querySelectorAll('[data-del-cal]').forEach((btn) => {
     btn.onclick = async () => {
       await store.removeCalendarEvent(btn.dataset.delCal);
