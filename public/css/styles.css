@@ -537,8 +537,10 @@ button, input, select, textarea {
 }
 
 .dot-free { background: var(--st-free); }
+.dot-ready { background: #22c55e; }
 .dot-option { background: var(--st-option); }
 .dot-confirmed { background: var(--st-confirmed); }
+.dot-closed { background: #64748b; }
 .dot-external { background: var(--st-external); }
 .dot-danger { background: var(--st-danger); }
 
@@ -704,7 +706,20 @@ table.ledger tr.clickable:hover td {
 }
 
 .cal-bar.confirmed { border-left-color: var(--st-confirmed); }
-.cal-bar.option { border-left-color: var(--st-option); }
+.cal-bar.event-ready {
+  border-left-color: #22c55e;
+  background: rgba(34, 197, 94, 0.14);
+}
+.cal-bar.event-open,
+.cal-bar.option {
+  border-left-color: var(--st-option);
+  background: rgba(245, 158, 11, 0.14);
+}
+.cal-bar.event-closed {
+  border-left-color: #64748b;
+  background: rgba(100, 116, 139, 0.16);
+  color: var(--ink-secondary);
+}
 .cal-bar.external_work { border-left-color: var(--st-free); }
 .cal-bar.unavailable, .cal-bar.unavailable_external {
   border-left-color: var(--ink-muted);

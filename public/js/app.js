@@ -773,28 +773,53 @@ function renderCalendarView(user) {
     const events =
       user.role === 'company'
         ? (() => {
-            const dayBookings = store.state.bookings.filter(
-              (b) => b.companyId === user.id && b.dates.includes(dt) && b.status !== 'declined'
+            const companyDayJobs = store.state.jobs.filter(
+              (j) => j.companyId === user.id && j.dates.includes(dt)
             );
-            const bookedJobIds = new Set(dayBookings.map((b) => b.jobId));
-            const bookingEvents = dayBookings.map((b) => {
-              const job = store.state.jobs.find((j) => j.id === b.jobId);
-              const tech = store.getUserById(b.technicianId);
+            return companyDayJobs.map((j) => {
+              const jobBookings = store.state.bookings.filter(
+                (b) => b.jobId === j.id && b.companyId === user.id && b.status !== 'declined'
+              );
+              const hasCompleted = jobBookings.some((b) => b.status === 'completed_event');
+              const slots = Array.isArray(j.slots) ? j.slots : [];
+              const allSlotsFilled =
+                slots.length > 0 &&
+                slots.every((s) => {
+                  const needed = Number(s.quantity || 1);
+                  const confirmedCount = jobBookings.filter(
+                    (b) => b.slotId === s.id && (b.status === 'confirmed' || b.status === 'completed_event')
+                  ).length;
+                  return confirmedCount >= needed;
+                });
+
+              if (hasCompleted) {
+                return {
+                  status: 'event-closed',
+                  title: `${j.title} (Fechado)`
+                };
+              }
+              if (allSlotsFilled) {
+                return {
+                  status: 'event-ready',
+                  title: `${j.title}${j.startTime ? ` · ${j.startTime}` : ''} (Pronto)`
+                };
+              }
               return {
-                status: b.status === 'negotiating' ? 'option' : 'confirmed',
-                title: `${tech?.name || ''} · ${job?.title || ''}`
+                status: 'event-open',
+                title: `${j.title}${j.startTime ? ` · ${j.startTime}` : ''} (Em aberto)`
               };
             });
-            const openJobEvents = store.state.jobs
-              .filter((j) => j.companyId === user.id && j.dates.includes(dt) && !bookedJobIds.has(j.id))
-              .map((j) => ({
-                status: 'option',
-                title: `${j.title}${j.startTime ? ` · ${j.startTime}` : ''} (Em aberto)`
-              }));
-            return [...bookingEvents, ...openJobEvents];
           })()
         : store.state.calendarEvents
             .filter((e) => e.userId === user.id && e.date === dt)
+            .map((e) => {
+              if (e.bookingId) {
+                const bk = store.state.bookings.find((b) => b.id === e.bookingId);
+                if (bk?.status === 'completed_event') return { ...e, status: 'event-closed' };
+                if (bk?.status === 'confirmed') return { ...e, status: 'event-ready' };
+              }
+              return e;
+            })
             .concat(
               store.state.bookings
                 .filter((b) => b.technicianId === user.id && b.status === 'negotiating' && b.dates.includes(dt))
@@ -830,10 +855,17 @@ function renderCalendarView(user) {
           <button class="btn btn-outline btn-xs" id="cal-today">Hoje</button>
         </div>
         <div class="cal-legend">
-          <span><i class="dot dot-free"></i>Livre</span>
-          <span><i class="dot dot-option"></i>Em opção</span>
-          <span><i class="dot dot-confirmed"></i>Confirmado</span>
-          <span><i class="dot dot-external"></i>Bloqueado / Indisponível</span>
+          ${
+            user.role === 'company'
+              ? `<span><i class="dot dot-ready"></i>Pronto a arrancar</span>
+                 <span><i class="dot dot-option"></i>Técnicos em aberto</span>
+                 <span><i class="dot dot-closed"></i>Evento fechado</span>`
+              : `<span><i class="dot dot-free"></i>Livre</span>
+                 <span><i class="dot dot-option"></i>Em opção</span>
+                 <span><i class="dot dot-ready"></i>Confirmado</span>
+                 <span><i class="dot dot-closed"></i>Evento fechado</span>
+                 <span><i class="dot dot-external"></i>Bloqueado / Indisponível</span>`
+          }
         </div>
       </div>
 
