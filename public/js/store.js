@@ -53,6 +53,109 @@ export function formatDatePT(dateStr) {
   return `${d}/${m}/${y}`;
 }
 
+const PT_COORDS = {
+  lisboa: [38.7223, -9.1393],
+  sintra: [38.8029, -9.3817],
+  cascais: [38.6979, -9.4215],
+  oeiras: [38.6910, -9.3109],
+  amadora: [38.7595, -9.2397],
+  loures: [38.8309, -9.1684],
+  odivelas: [38.7927, -9.1838],
+  almada: [38.6790, -9.1569],
+  seixal: [38.6400, -9.1011],
+  barreiro: [38.6631, -9.0724],
+  setubal: [38.5244, -8.8882],
+  porto: [41.1579, -8.6291],
+  gaia: [41.1239, -8.6118],
+  'vila nova de gaia': [41.1239, -8.6118],
+  matosinhos: [41.1844, -8.6963],
+  maia: [41.2357, -8.6199],
+  gondomar: [41.1444, -8.5322],
+  valongo: [41.1886, -8.4983],
+  braga: [41.5454, -8.4265],
+  guimaraes: [41.4425, -8.2918],
+  famalicao: [41.4079, -8.5198],
+  barcelos: [41.5388, -8.6151],
+  aveiro: [40.6405, -8.6538],
+  coimbra: [40.2033, -8.4103],
+  'figueira da foz': [40.1508, -8.8618],
+  leiria: [39.7436, -8.8071],
+  santarem: [39.2362, -8.6860],
+  faro: [37.0194, -7.9304],
+  portimao: [37.1362, -8.5377],
+  albufeira: [37.0891, -8.2479],
+  lagos: [37.1028, -8.6730],
+  tavira: [37.1273, -7.6486],
+  loule: [37.1378, -8.0192],
+  evora: [38.5714, -7.9135],
+  beja: [38.0151, -7.8632],
+  viseu: [40.6566, -7.9125],
+  'viana do castelo': [41.6932, -8.8329],
+  'vila real': [41.3006, -7.7441],
+  braganca: [41.8061, -6.7567],
+  guarda: [40.5373, -7.2658],
+  'castelo branco': [39.8222, -7.4909],
+  portalegre: [39.2967, -7.4285],
+  funchal: [32.6669, -16.9241],
+  madeira: [32.7607, -16.9595],
+  'ponta delgada': [37.7412, -25.6756],
+  acores: [37.7412, -25.6756]
+};
+
+function normalizePlace(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function resolveCoords(text, fallbackDistrict) {
+  const norm = normalizePlace(text);
+  if (norm) {
+    for (const [key, coords] of Object.entries(PT_COORDS)) {
+      if (norm.includes(key)) return coords;
+    }
+  }
+  const distNorm = normalizePlace(fallbackDistrict);
+  if (distNorm && PT_COORDS[distNorm]) return PT_COORDS[distNorm];
+  return null;
+}
+
+export function estimateTravelInfo(originAddress, originDistrict, destAddress, destDistrict) {
+  const originLabel = String(originAddress || '').trim();
+  const destLabel = String(destAddress || destDistrict || '').trim();
+  if (!destLabel) return null;
+
+  const c1 = resolveCoords(originLabel, originDistrict);
+  const c2 = resolveCoords(destLabel, destDistrict);
+  if (!c1 || !c2) return null;
+
+  const R = 6371;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(c2[0] - c1[0]);
+  const dLon = toRad(c2[1] - c1[1]);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(c1[0])) * Math.cos(toRad(c2[0])) * Math.sin(dLon / 2) ** 2;
+  const straightKm = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const roadKm = Math.max(3, Math.round(straightKm * 1.24));
+  const avgSpeedKmh = roadKm < 25 ? 45 : roadKm < 80 ? 75 : 100;
+  const minutes = Math.max(8, Math.round((roadKm / avgSpeedKmh) * 60));
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  const durationLabel = h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${minutes} min`;
+  const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(originLabel || originDistrict || 'Lisboa, Portugal')}&destination=${encodeURIComponent(destLabel + ', Portugal')}`;
+
+  return {
+    km: roadKm,
+    minutes,
+    durationLabel,
+    hasHomeAddress: Boolean(originLabel),
+    mapsUrl
+  };
+}
+
 function mapProfile(row) {
   if (!row) return null;
   return {
@@ -72,6 +175,8 @@ function mapProfile(row) {
     verified: Boolean(row.verified),
     suspended: Boolean(row.suspended),
     calendarSync: row.calendar_sync || {},
+    homeAddress: (row.calendar_sync || {}).homeAddress || '',
+    billingEmail: (row.calendar_sync || {}).billingEmail || '',
     createdAt: row.created_at
   };
 }
@@ -538,7 +643,13 @@ class FreeworkStore {
     if (updates.portfolioLinks !== undefined) payload.portfolio_links = updates.portfolioLinks;
     if (updates.specialties !== undefined) payload.specialties = updates.specialties;
     if (updates.showCompanyHistory !== undefined) payload.show_company_history = updates.showCompanyHistory;
-    if (updates.calendarSync !== undefined) payload.calendar_sync = updates.calendarSync;
+    if (updates.calendarSync !== undefined || updates.homeAddress !== undefined || updates.billingEmail !== undefined) {
+      const existing = this.getUserById(userId)?.calendarSync || {};
+      const merged = { ...existing, ...(updates.calendarSync || {}) };
+      if (updates.homeAddress !== undefined) merged.homeAddress = String(updates.homeAddress || '').trim();
+      if (updates.billingEmail !== undefined) merged.billingEmail = String(updates.billingEmail || '').trim();
+      payload.calendar_sync = merged;
+    }
 
     const { error } = await supabase.from('profiles').update(payload).eq('id', userId);
     if (error) return { ok: false, error: error.message };
@@ -843,17 +954,107 @@ class FreeworkStore {
       await supabase.from('calendar_events').insert(calRows);
     }
 
+    const recipients = [tech?.email, company?.email].filter(Boolean);
+    const emailSubject = `Confirmação Bilateral: ${job?.title || 'Trabalho'} (${b.role})`;
+    const emailBody = `Evento confirmado por ambas as partes!\n\nEvento: ${job?.title || 'Trabalho'}\nFunção: ${b.role}\nEmpresa: ${company?.name || 'Empresa'}\nTécnico: ${tech?.name || 'Técnico'}\nDatas: ${b.dates.map(formatDatePT).join(', ')}\nLocal: ${job?.location || job?.district || 'A definir'}\nValor Bruto Acordado: ${formatCurrency(prop.totalGross)}`;
+
     await supabase.from('email_logs').insert({
       booking_id: b.id,
-      recipients: [tech?.email, company?.email].filter(Boolean),
-      subject: `Data fechada: ${job?.title || 'Trabalho'} (${b.role})`,
+      recipients,
+      subject: emailSubject,
       dates: b.dates,
       gross_amount: prop.totalGross
     });
 
-    await this.pushNotification(otherId, 'Data fechada e confirmada!', `${job?.title || 'Trabalho'} — ${formatCurrency(prop.totalGross)} confirmado.`);
+    try {
+      await fetch('/api/notify-confirmed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: recipients,
+          subject: emailSubject,
+          body: emailBody,
+          jobTitle: job?.title || 'Trabalho',
+          dates: b.dates
+        })
+      });
+    } catch (_) {}
+
+    await this.pushNotification(
+      otherId,
+      'Data fechada e confirmada!',
+      `${job?.title || 'Trabalho'} — ${formatCurrency(prop.totalGross)} confirmado. Email enviado para ambos.`
+    );
+    await this.pushNotification(
+      accepterId,
+      'Confirmação bilateral enviada por email',
+      `${job?.title || 'Trabalho'} — ${formatCurrency(prop.totalGross)} confirmado. Email registado para ${recipients.join(' e ')}.`
+    );
     await this.loadAll();
-    return { ok: true };
+    return { ok: true, emailRecipients: recipients, emailSubject, emailBody };
+  }
+
+  async updateBookingBilling(bookingId, userId, { status, receiptRef = '', receiptEmail = '', notes = '' }) {
+    const b = this.state.bookings.find((x) => x.id === bookingId);
+    if (!b) return { ok: false, error: 'Marcação não encontrada.' };
+    const nowIso = new Date().toISOString();
+    const prevBilling = (b.agreedBreakdown && b.agreedBreakdown.billing) || {};
+    const nextBilling = {
+      ...prevBilling,
+      status,
+      receiptRef: receiptRef !== undefined ? String(receiptRef).trim() : prevBilling.receiptRef || '',
+      receiptEmail: receiptEmail !== undefined ? String(receiptEmail).trim() : prevBilling.receiptEmail || '',
+      notes: notes !== undefined ? String(notes).trim() : prevBilling.notes || '',
+      updatedAt: nowIso
+    };
+    if (status === 'receipt_sent' && !nextBilling.sentAt) nextBilling.sentAt = nowIso;
+    if (status === 'paid') nextBilling.paidAt = nowIso;
+
+    const nextBreakdown = {
+      ...(b.agreedBreakdown || {}),
+      billing: nextBilling
+    };
+
+    const { error } = await supabase
+      .from('bookings')
+      .update({
+        agreed_breakdown: nextBreakdown,
+        updated_at: nowIso
+      })
+      .eq('id', bookingId);
+
+    if (error) return { ok: false, error: error.message };
+
+    const job = this.state.jobs.find((j) => j.id === b.jobId);
+    const company = this.getUserById(b.companyId);
+    const tech = this.getUserById(b.technicianId);
+
+    if (status === 'receipt_sent') {
+      const targetEmail = nextBilling.receiptEmail || company?.billingEmail || company?.email || '';
+      if (targetEmail) {
+        await supabase.from('email_logs').insert({
+          booking_id: b.id,
+          recipients: [targetEmail, tech?.email].filter(Boolean),
+          subject: `Recibo enviado: ${job?.title || 'Trabalho'} (${tech?.name || 'Técnico'})`,
+          dates: b.dates,
+          gross_amount: b.agreedGrossAmount || 0
+        });
+      }
+      await this.pushNotification(
+        b.companyId,
+        'Recibo recebido — Aguarda pagamento',
+        `${tech?.name || 'Técnico'} enviou recibo${nextBilling.receiptRef ? ` (${nextBilling.receiptRef})` : ''} para ${job?.title || 'Trabalho'} no valor de ${formatCurrency(b.agreedGrossAmount || 0)}.`
+      );
+    } else if (status === 'paid') {
+      await this.pushNotification(
+        b.technicianId,
+        'Pagamento confirmado pela empresa',
+        `${company?.name || 'Empresa'} marcou como pago o recibo de ${job?.title || 'Trabalho'} (${formatCurrency(b.agreedGrossAmount || 0)}).`
+      );
+    }
+
+    await this.loadAll();
+    return { ok: true, billing: nextBilling };
   }
 
   async declineBooking(bookingId, userId) {

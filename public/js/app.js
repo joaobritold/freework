@@ -4,7 +4,8 @@ import {
   DISTRICTS,
   formatCurrency,
   formatDatePT,
-  getDateRange
+  getDateRange,
+  estimateTravelInfo
 } from './store.js';
 import {
   downloadICSFile,
@@ -69,11 +70,21 @@ function createDefaultCompanyJobFilters() {
 }
 
 const ui = {
-  tab: localStorage.getItem('freework_tab') || 'dashboard',
+  tab: localStorage.getItem('freework_tab') || 'calendar',
   theme: savedTheme,
   calYear: new Date().getFullYear(),
   calMonth: new Date().getMonth(),
   selectedBookingId: localStorage.getItem('freework_booking_id') || null,
+  highlightBookingId: null,
+  chatTab: 'active', // 'active' | 'closed'
+  jobCategory: 'all', // 'all' | 'near_jobs' | 'near_companies' | 'recent_companies' | 'my_top_work'
+  reportFilters: {
+    year: 'all',
+    month: 'all',
+    entity: 'all',
+    workType: 'all',
+    billingStatus: 'all'
+  },
   authMode: 'login', // 'login' | 'signup' | 'reset'
   authError: '',
   authMessage: '',
@@ -172,12 +183,12 @@ function getNavItems(user) {
   }
 
   return [
+    { id: 'calendar', label: 'Agenda & Próximos', icon: ICON.calendar },
     { id: 'dashboard', label: 'Folha de Serviço', icon: ICON.overview },
-    { id: 'calendar', label: 'Agenda & Sync', icon: ICON.calendar },
     { id: 'jobs', label: user.role === 'company' ? 'Trabalhos & Equipa' : 'Vagas Abertas', icon: ICON.jobs },
     { id: 'chat', label: 'Acordos & Chat', icon: ICON.chat, badge: activeNegs },
-    { id: 'reports', label: 'Extrato & Gestão', icon: ICON.ledger },
-    { id: 'profile', label: 'Ficha Técnica', icon: ICON.profile }
+    { id: 'reports', label: 'Extrato & Faturação', icon: ICON.ledger },
+    { id: 'profile', label: 'Ficha & Definições', icon: ICON.profile }
   ];
 }
 
@@ -697,11 +708,16 @@ function renderDashboard(user) {
                         const job = store.state.jobs.find((j) => j.id === b.jobId);
                         const other = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
                         const lp = b.proposals[b.proposals.length - 1];
+                        const isHi = ui.highlightBookingId && ui.highlightBookingId === b.id;
+                        const travel =
+                          user.role === 'technician' && job
+                            ? estimateTravelInfo(user.homeAddress, user.district, job.location, job.district)
+                            : null;
                         return `
-                          <tr class="clickable" data-open-booking="${b.id}">
+                          <tr class="clickable" data-open-booking="${b.id}" ${isHi ? 'style="background:rgba(217,119,6,0.12);outline:1px solid var(--st-option)"' : ''}>
                             <td>
                               <div style="font-weight:600">${esc(job?.title || 'Trabalho')}</div>
-                              <div style="font-size:11.5px;color:var(--ink-muted)">${esc(b.role)} · <span class="mono">${b.regime === 'continuous' ? 'CONTÍNUO' : 'FLEXÍVEL'}</span></div>
+                              <div style="font-size:11.5px;color:var(--ink-muted)">${esc(b.role)} · <span class="mono">${b.regime === 'continuous' ? 'CONTÍNUO' : 'FLEXÍVEL'}</span>${travel ? ` · <span style="color:var(--ink-secondary)">~${travel.durationLabel} de casa (${travel.km} km)</span>` : ''}</div>
                             </td>
                             <td>${esc(other?.name)}</td>
                             <td class="mono" style="font-size:12px">${formatDatePT(b.dates[0])}<div style="color:var(--ink-muted);font-size:11px">${b.dates.length} dia(s)</div></td>
@@ -737,7 +753,7 @@ function renderDashboard(user) {
             Emails transacionais são emitidos exclusivamente quando a data fica fechada por ambas as partes.
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:2px">
-            <button class="btn btn-outline btn-xs" data-goto="calendar">Gerir Sincronização iCal</button>
+            <button class="btn btn-outline btn-xs" data-goto="profile">Definições & Sync iCal</button>
             <button class="btn btn-outline btn-xs" id="btn-enable-push">Ativar Alertas Push</button>
           </div>
         </div>
@@ -843,7 +859,60 @@ function renderCalendarView(user) {
       </div>`;
   }
 
-  const syncUrl = `${window.location.origin}/api/calendar/${user.id}.ics`;
+  const upcomingItems =
+    user.role === 'company'
+      ? store.state.jobs
+          .filter((j) => j.companyId === user.id && (j.endDate || j.startDate) >= todayStr)
+          .sort((a, b) => String(a.startDate || '').localeCompare(String(b.startDate || '')))
+          .slice(0, 6)
+          .map((j) => {
+            const jBookings = store.state.bookings.filter(
+              (b) => b.jobId === j.id && b.companyId === user.id && b.status !== 'declined'
+            );
+            const confirmedCount = jBookings.filter((b) => b.status === 'confirmed' || b.status === 'completed_event').length;
+            const totalNeeded = (j.slots || []).reduce((s, sl) => s + Number(sl.quantity || 1), 0);
+            return {
+              kind: 'company_job',
+              id: j.id,
+              title: j.title,
+              subtitle: `${j.location || j.district || 'Portugal'}${j.startTime ? ` · ${j.startTime}` : ''}`,
+              startDate: j.startDate,
+              endDate: j.endDate,
+              days: j.dates.length,
+              statusHtml:
+                confirmedCount >= totalNeeded && totalNeeded > 0
+                  ? `<span class="status-tag"><span class="dot dot-ready"></span>Equipa pronta (${confirmedCount}/${totalNeeded})</span>`
+                  : `<span class="status-tag"><span class="dot dot-option"></span>${confirmedCount}/${totalNeeded} confirmados</span>`
+            };
+          })
+      : store.state.bookings
+          .filter(
+            (b) =>
+              b.technicianId === user.id &&
+              b.status !== 'declined' &&
+              b.dates.some((d) => d >= todayStr)
+          )
+          .sort((a, b) => String(a.dates[0] || '').localeCompare(String(b.dates[0] || '')))
+          .slice(0, 6)
+          .map((b) => {
+            const job = store.state.jobs.find((j) => j.id === b.jobId);
+            const company = store.getUserById(b.companyId);
+            const lp = b.proposals[b.proposals.length - 1];
+            const travel = job ? estimateTravelInfo(user.homeAddress, user.district, job.location, job.district) : null;
+            return {
+              kind: 'tech_booking',
+              id: b.id,
+              status: b.status,
+              title: `${job?.title || 'Trabalho'} · ${b.role}`,
+              subtitle: `${company?.name || 'Empresa'}${job?.location ? ` · ${job.location}` : ''}`,
+              startDate: b.dates[0],
+              endDate: b.dates[b.dates.length - 1],
+              days: b.dates.length,
+              amount: b.agreedGrossAmount || lp?.totalGross || 0,
+              travel,
+              statusHtml: renderStatusTag(b.status)
+            };
+          });
 
   return `
     <section class="panel">
@@ -881,51 +950,61 @@ function renderCalendarView(user) {
       </div>
     </section>
 
-    <div class="cols-2">
-      <section class="panel">
-        <div class="panel-head">
-          <div>
-            <div class="panel-title">Saída iCal — Freework para Google / Apple / Outlook</div>
-            <div class="panel-desc">Subscreve o feed ou exporta ficheiro .ics</div>
-          </div>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">Trabalhos Mais Próximos</div>
+          <div class="panel-desc">${user.role === 'company' ? 'Próximas produções e estado das equipas' : 'Próximas datas confirmadas e em opção'}</div>
         </div>
-        <div class="panel-body">
-          <div style="display:flex;gap:6px;margin-bottom:10px">
-            <input class="control mono" style="flex:1;font-size:11.5px" readonly value="${esc(syncUrl)}" id="ics-sub-url" />
-            <button class="btn btn-outline" id="btn-copy-ics-url">Copiar URL</button>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-solid btn-xs" id="btn-download-ics">${ICON.download} Exportar .ics</button>
-            <a class="btn btn-outline btn-xs" target="_blank" href="https://calendar.google.com/calendar/u/0/r/settings/addbyurl">Google Calendar</a>
-            <a class="btn btn-outline btn-xs" target="_blank" href="https://outlook.live.com/calendar/0/addcalendar">Outlook</a>
-          </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-outline btn-xs" data-goto="dashboard">Folha de Serviço</button>
+          <button class="btn btn-outline btn-xs" data-goto="jobs">${user.role === 'company' ? 'Ver Trabalhos' : 'Explorar Vagas'}</button>
         </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <div>
-            <div class="panel-title">Entrada Bidirecional — Bloquear Dias Ocupados</div>
-            <div class="panel-desc">Importa eventos do Google, Apple iCloud ou Outlook</div>
-          </div>
-        </div>
-        <div class="panel-body">
-          <div style="display:flex;gap:6px;margin-bottom:10px">
-            <input class="control mono" style="flex:1;font-size:11.5px" placeholder="https://calendar.google.com/calendar/ical/..." id="external-ics-url" value="${esc(user.calendarSync?.externalFeedUrl || '')}" />
-            <button class="btn btn-solid" id="btn-sync-ics-url">Sincronizar</button>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <label class="btn btn-outline btn-xs" style="cursor:pointer">
-              Carregar ficheiro .ics
-              <input type="file" accept=".ics,text/calendar" id="input-import-ics-file" style="display:none" />
-            </label>
-            <span class="mono" style="font-size:11px;color:var(--ink-muted)">
-              ${user.calendarSync?.lastSyncAt ? `Sync: ${new Date(user.calendarSync.lastSyncAt).toLocaleString('pt-PT')}` : 'Sem feed externo ativo'}
-            </span>
-          </div>
-        </div>
-      </section>
-    </div>
+      </div>
+      <div class="panel-body">
+        ${
+          upcomingItems.length === 0
+            ? `<div style="color:var(--ink-muted);font-size:12.5px">Sem trabalhos agendados para os próximos dias.</div>`
+            : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px">
+                ${upcomingItems
+                  .map((it) =>
+                    it.kind === 'company_job'
+                      ? `<div style="padding:12px;border:1px solid var(--border);border-radius:var(--r-sm);display:flex;flex-direction:column;gap:6px">
+                          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+                            <strong style="font-size:13px">${esc(it.title)}</strong>
+                            <span class="mono" style="font-size:11.5px;color:var(--ink-secondary)">${formatDatePT(it.startDate)} (${it.days}d)</span>
+                          </div>
+                          <div style="font-size:12px;color:var(--ink-secondary)">${esc(it.subtitle)}</div>
+                          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
+                            ${it.statusHtml}
+                            <button class="btn btn-outline btn-xs" data-goto="jobs">Gerir Escala</button>
+                          </div>
+                        </div>`
+                      : `<div style="padding:12px;border:1px solid var(--border);border-radius:var(--r-sm);display:flex;flex-direction:column;gap:6px">
+                          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+                            <strong style="font-size:13px">${esc(it.title)}</strong>
+                            <span class="mono" style="font-size:12px;font-weight:600">${formatCurrency(it.amount)}</span>
+                          </div>
+                          <div style="font-size:12px;color:var(--ink-secondary)">${esc(it.subtitle)}</div>
+                          <div class="mono" style="font-size:11.5px;color:var(--ink-muted)">
+                            ${formatDatePT(it.startDate)}${it.days > 1 ? ` → ${formatDatePT(it.endDate)}` : ''} (${it.days}d)
+                            ${it.travel ? ` · <a href="${esc(it.travel.mapsUrl)}" target="_blank" style="color:var(--ink-secondary);text-decoration:underline" title="Abrir trajeto no Google Maps">~${it.travel.durationLabel} de casa (${it.travel.km} km)</a>` : ''}
+                          </div>
+                          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
+                            ${it.statusHtml}
+                            ${
+                              it.status === 'negotiating'
+                                ? `<button class="btn btn-outline btn-xs" data-open-booking="${it.id}">Ver Negociação</button>`
+                                : `<button class="btn btn-outline btn-xs" data-goto-service-sheet="${it.id}">Folha de Serviço</button>`
+                            }
+                          </div>
+                        </div>`
+                  )
+                  .join('')}
+              </div>`
+        }
+      </div>
+    </section>
   `;
 }
 
@@ -1256,22 +1335,69 @@ function renderJobsView(user) {
         });
 
       if (matchingSlots.length === 0) return null;
-      return { job, comp, compRating, matchingSlots };
+      const travel =
+        user.role === 'technician'
+          ? estimateTravelInfo(user.homeAddress, user.district, job.location, job.district)
+          : null;
+      return { job, comp, compRating, matchingSlots, travel };
     })
-    .filter(Boolean)
-    .sort((a, b) => {
-      if (jf.sortBy === 'days_desc') {
-        return b.job.dates.length - a.job.dates.length || a.job.startDate.localeCompare(b.job.startDate);
-      }
-      if (jf.sortBy === 'rating_desc') {
-        const ra = a.compRating.average ?? -1;
-        const rb = b.compRating.average ?? -1;
-        return rb - ra || a.job.startDate.localeCompare(b.job.startDate);
-      }
-      return a.job.startDate.localeCompare(b.job.startDate);
-    });
+    .filter(Boolean);
 
-  const totalMatchingSlots = filteredJobEntries.reduce((sum, entry) => sum + entry.matchingSlots.length, 0);
+  // Categorias inteligentes para técnicos
+  const techRoleCounts = {};
+  if (user.role === 'technician') {
+    for (const bk of store.state.bookings) {
+      if (bk.technicianId === user.id && bk.status !== 'declined') {
+        techRoleCounts[bk.role] = (techRoleCounts[bk.role] || 0) + 1;
+      }
+    }
+  }
+  const topRoles = Object.entries(techRoleCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([r]) => r);
+  const preferredRoles = topRoles.length > 0 ? topRoles : user.specialties || [];
+
+  const categoryFilteredEntries =
+    user.role !== 'technician' || ui.jobCategory === 'all'
+      ? filteredJobEntries
+      : filteredJobEntries.filter(({ job, comp, matchingSlots, travel }) => {
+          if (ui.jobCategory === 'near_jobs') {
+            return (travel && travel.km <= 50) || job.district === user.district;
+          }
+          if (ui.jobCategory === 'near_companies') {
+            return comp?.district === user.district || (travel && travel.km <= 50);
+          }
+          if (ui.jobCategory === 'recent_companies') {
+            return Boolean(comp?.createdAt);
+          }
+          if (ui.jobCategory === 'my_top_work') {
+            if (preferredRoles.length === 0) return true;
+            return matchingSlots.some(({ slot }) => preferredRoles.includes(slot.role));
+          }
+          return true;
+        });
+
+  categoryFilteredEntries.sort((a, b) => {
+    if (user.role === 'technician' && ui.jobCategory === 'near_jobs') {
+      return (a.travel?.km ?? 9999) - (b.travel?.km ?? 9999) || a.job.startDate.localeCompare(b.job.startDate);
+    }
+    if (user.role === 'technician' && ui.jobCategory === 'recent_companies') {
+      return String(b.comp?.createdAt || '').localeCompare(String(a.comp?.createdAt || ''));
+    }
+    if (jf.sortBy === 'days_desc') {
+      return b.job.dates.length - a.job.dates.length || a.job.startDate.localeCompare(b.job.startDate);
+    }
+    if (jf.sortBy === 'rating_desc') {
+      const ra = a.compRating.average ?? -1;
+      const rb = b.compRating.average ?? -1;
+      return rb - ra || a.job.startDate.localeCompare(b.job.startDate);
+    }
+    return a.job.startDate.localeCompare(b.job.startDate);
+  });
+
+  const finalJobEntries = categoryFilteredEntries;
+  const totalMatchingSlots = finalJobEntries.reduce((sum, entry) => sum + entry.matchingSlots.length, 0);
 
   return `
     <section class="panel">
@@ -1285,9 +1411,32 @@ function renderJobsView(user) {
           }</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
-          <span class="count-pill">${totalMatchingSlots} vaga(s) · ${filteredJobEntries.length} produção(ões)</span>
+          <span class="count-pill">${totalMatchingSlots} vaga(s) · ${finalJobEntries.length} produção(ões)</span>
         </div>
       </div>
+
+      ${
+        user.role === 'technician'
+          ? `<div style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--bg-subtle)">
+              ${[
+                { id: 'all', label: 'Todas as Vagas' },
+                { id: 'near_jobs', label: 'Trabalhos perto de mim' },
+                { id: 'near_companies', label: 'Empresas perto de mim' },
+                { id: 'recent_companies', label: 'Empresas recentes' },
+                { id: 'my_top_work', label: topRoles.length ? `O que mais faço (${topRoles[0]})` : 'Tipo de trabalho que faço' }
+              ]
+                .map(
+                  (cat) => `<button type="button" class="spec-pill ${ui.jobCategory === cat.id ? 'on' : ''}" data-job-cat="${cat.id}">${esc(cat.label)}</button>`
+                )
+                .join('')}
+              ${
+                !user.homeAddress
+                  ? `<button type="button" class="btn btn-outline btn-xs" style="margin-left:auto" data-goto="profile">Definir local de casa (tempo de viagem)</button>`
+                  : `<span class="mono" style="margin-left:auto;font-size:11px;color:var(--ink-muted);align-self:center">Saída: ${esc(user.homeAddress)}</span>`
+              }
+            </div>`
+          : ''
+      }
 
       <div class="filter-bar">
         <div class="field" style="margin:0;flex:1 1 200px;min-width:175px">
@@ -1392,17 +1541,17 @@ function renderJobsView(user) {
       </div>
 
       ${
-        filteredJobEntries.length === 0
+        finalJobEntries.length === 0
           ? `<div class="empty-filter-state">
               <span>Nenhuma vaga corresponde aos critérios de pesquisa selecionados.</span>
               ${
-                hasActiveJobFilters
+                hasActiveJobFilters || ui.jobCategory !== 'all'
                   ? `<button type="button" class="btn btn-outline btn-xs" id="jflt-reset-empty">Limpar filtros</button>`
                   : ''
               }
             </div>`
-          : filteredJobEntries
-              .map(({ job, comp, compRating, matchingSlots }) => {
+          : finalJobEntries
+              .map(({ job, comp, compRating, matchingSlots, travel }) => {
                 return `
                   <div class="job-block">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1413,6 +1562,11 @@ function renderJobsView(user) {
                       </div>
                       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                         <span class="tech-tag">${esc(job.district)}</span>
+                        ${
+                          travel
+                            ? `<a class="tech-tag" href="${esc(travel.mapsUrl)}" target="_blank" title="Abrir direções no Google Maps a partir de ${esc(user.homeAddress || user.district)}" style="text-decoration:none;border-color:var(--st-confirmed);color:var(--st-confirmed)">~${travel.durationLabel} de casa (${travel.km} km)</a>`
+                            : ''
+                        }
                         <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${esc(job.location)} · ${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)${job.startTime && job.endTime ? ` · ${job.startTime}–${job.endTime}` : ''}</span>
                         <button class="btn btn-outline btn-xs" data-view-profile="${job.companyId}">Ficha Empresa</button>
                       </div>
@@ -1460,16 +1614,37 @@ function renderJobsView(user) {
 // ============================================================
 // 4. ACORDOS & MINI-CHAT
 // ============================================================
-function renderChatView(user) {
-  const myBookings = store.state.bookings.filter(
-    (b) => b.technicianId === user.id || b.companyId === user.id
-  );
-  if (!ui.selectedBookingId || !myBookings.some((b) => b.id === ui.selectedBookingId)) {
-    ui.selectedBookingId = myBookings[0]?.id || null;
-  }
-  const active = myBookings.find((b) => b.id === ui.selectedBookingId);
+function getBookingLastActivity(b) {
+  const lastMsg = b.messages && b.messages.length ? b.messages[b.messages.length - 1].createdAt : '';
+  const lastProp = b.proposals && b.proposals.length ? b.proposals[b.proposals.length - 1].createdAt : '';
+  return [lastMsg, lastProp, b.completedAt, b.confirmedAt, b.createdAt].filter(Boolean).sort().pop() || '';
+}
 
-  if (myBookings.length === 0) {
+function renderChatView(user) {
+  const allMyBookings = store.state.bookings
+    .filter((b) => b.technicianId === user.id || b.companyId === user.id)
+    .sort((a, b) => getBookingLastActivity(b).localeCompare(getBookingLastActivity(a)));
+
+  const activeTabList = allMyBookings.filter((b) => b.status === 'negotiating');
+  const closedTabList = allMyBookings.filter((b) => b.status !== 'negotiating');
+
+  if (ui.selectedBookingId) {
+    const sel = allMyBookings.find((b) => b.id === ui.selectedBookingId);
+    if (sel) {
+      ui.chatTab = sel.status === 'negotiating' ? 'active' : 'closed';
+    }
+  } else if (ui.chatTab === 'active' && activeTabList.length === 0 && closedTabList.length > 0) {
+    ui.chatTab = 'closed';
+  }
+
+  const visibleBookings = ui.chatTab === 'active' ? activeTabList : closedTabList;
+
+  if (!ui.selectedBookingId || !visibleBookings.some((b) => b.id === ui.selectedBookingId)) {
+    ui.selectedBookingId = visibleBookings[0]?.id || null;
+  }
+  const active = visibleBookings.find((b) => b.id === ui.selectedBookingId);
+
+  if (allMyBookings.length === 0) {
     return `<div class="panel"><div class="panel-body" style="color:var(--ink-muted)">Sem processos de negociação ativos.</div></div>`;
   }
 
@@ -1484,25 +1659,37 @@ function renderChatView(user) {
   return `
     <div class="negotiation-pane">
       <div class="neg-sidebar">
-        ${myBookings
-          .map((b) => {
-            const j = store.state.jobs.find((x) => x.id === b.jobId);
-            const o = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
-            const lp = b.proposals[b.proposals.length - 1];
-            return `
-              <div class="neg-thread-item ${b.id === active?.id ? 'active' : ''}" data-select-booking="${b.id}">
-                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px">
-                  <strong style="font-size:13px">${esc(j?.title || 'Trabalho')}</strong>
-                  <span class="mono" style="font-size:12px;font-weight:600">${formatCurrency(b.agreedGrossAmount || lp?.totalGross || 0)}</span>
-                </div>
-                <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">${esc(o?.name)} · ${esc(b.role)}</div>
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
-                  ${renderStatusTag(b.status)}
-                  <span class="mono" style="font-size:11px;color:var(--ink-muted)">${b.dates.length}D</span>
-                </div>
-              </div>`;
-          })
-          .join('')}
+        <div style="display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--border);background:var(--bg-subtle)">
+          <button type="button" class="btn ${ui.chatTab === 'active' ? 'btn-solid' : 'btn-outline'} btn-xs" style="flex:1" data-chat-tab="active">
+            Em Negociação (${activeTabList.length})
+          </button>
+          <button type="button" class="btn ${ui.chatTab === 'closed' ? 'btn-solid' : 'btn-outline'} btn-xs" style="flex:1" data-chat-tab="closed">
+            Confirmados / Concluídos (${closedTabList.length})
+          </button>
+        </div>
+        ${
+          visibleBookings.length === 0
+            ? `<div style="padding:16px;font-size:12.5px;color:var(--ink-muted)">Sem conversas nesta aba.</div>`
+            : visibleBookings
+                .map((b) => {
+                  const j = store.state.jobs.find((x) => x.id === b.jobId);
+                  const o = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
+                  const lp = b.proposals[b.proposals.length - 1];
+                  return `
+                    <div class="neg-thread-item ${b.id === active?.id ? 'active' : ''}" data-select-booking="${b.id}">
+                      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px">
+                        <strong style="font-size:13px">${esc(j?.title || 'Trabalho')}</strong>
+                        <span class="mono" style="font-size:12px;font-weight:600">${formatCurrency(b.agreedGrossAmount || lp?.totalGross || 0)}</span>
+                      </div>
+                      <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">${esc(o?.name)} · ${esc(b.role)}</div>
+                      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+                        ${renderStatusTag(b.status)}
+                        <span class="mono" style="font-size:11px;color:var(--ink-muted)">${b.dates.length}D</span>
+                      </div>
+                    </div>`;
+                })
+                .join('')
+        }
       </div>
 
       ${
@@ -1771,79 +1958,225 @@ function renderReportsView(user) {
     `;
   }
 
-  const myBookings = store.state.bookings.filter(
-    (b) => (b.technicianId === user.id || b.companyId === user.id) && (b.status === 'confirmed' || b.status === 'completed_event')
+  const rf = ui.reportFilters;
+  const allMyBookings = store.state.bookings.filter(
+    (b) => (b.technicianId === user.id || b.companyId === user.id) && b.status !== 'declined'
   );
-  const confirmedTotal = myBookings.filter((b) => b.status === 'confirmed').reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
-  const completedTotal = myBookings.filter((b) => b.status === 'completed_event').reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
-  const totalDays = myBookings.reduce((s, b) => s + b.dates.length, 0);
-  const grandTotal = confirmedTotal + completedTotal;
-  const avgPerDay = totalDays > 0 ? grandTotal / totalDays : 0;
 
-  const breakdown = {};
-  for (const b of myBookings) {
-    const key = user.role === 'company' ? b.role : store.getUserById(b.companyId)?.name || 'Empresa';
-    breakdown[key] = (breakdown[key] || 0) + Number(b.agreedGrossAmount || 0);
+  const yearsSet = new Set();
+  const entitiesMap = new Map();
+  const workTypesSet = new Set();
+  for (const b of allMyBookings) {
+    const dt = b.dates[0] || b.createdAt || '';
+    if (dt.length >= 4) yearsSet.add(dt.slice(0, 4));
+    const otherId = user.role === 'company' ? b.technicianId : b.companyId;
+    const other = store.getUserById(otherId);
+    if (other) entitiesMap.set(other.id, other.name);
+    if (b.role) workTypesSet.add(b.role);
   }
-  const maxBar = Math.max(1, ...Object.values(breakdown));
+  const yearsList = Array.from(yearsSet).sort((a, b) => b.localeCompare(a));
+  const monthLabels = [
+    ['01', 'Janeiro'], ['02', 'Fevereiro'], ['03', 'Março'], ['04', 'Abril'],
+    ['05', 'Maio'], ['06', 'Junho'], ['07', 'Julho'], ['08', 'Agosto'],
+    ['09', 'Setembro'], ['10', 'Outubro'], ['11', 'Novembro'], ['12', 'Dezembro']
+  ];
+
+  const filteredAll = allMyBookings.filter((b) => {
+    const dt = b.dates[0] || b.createdAt || '';
+    if (rf.year !== 'all' && !dt.startsWith(rf.year)) return false;
+    if (rf.month !== 'all' && dt.slice(5, 7) !== rf.month) return false;
+    const otherId = user.role === 'company' ? b.technicianId : b.companyId;
+    if (rf.entity !== 'all' && otherId !== rf.entity) return false;
+    if (rf.workType !== 'all' && b.role !== rf.workType) return false;
+    const billSt = b.agreedBreakdown?.billing?.status || 'pending';
+    if (rf.billingStatus !== 'all' && billSt !== rf.billingStatus) return false;
+    return true;
+  });
+
+  const confirmedBookings = filteredAll.filter((b) => b.status === 'confirmed' || b.status === 'completed_event');
+  const negotiatingBookings = filteredAll.filter((b) => b.status === 'negotiating');
+
+  const confirmedTotal = confirmedBookings.reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+  const completedTotal = confirmedBookings
+    .filter((b) => b.status === 'completed_event')
+    .reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+  const possibleTotal = negotiatingBookings.reduce((s, b) => {
+    const lp = b.proposals[b.proposals.length - 1];
+    return s + Number(lp?.totalGross || 0);
+  }, 0);
+  const perspectiveTotal = confirmedTotal + possibleTotal;
+  const totalConfirmedDays = confirmedBookings.reduce((s, b) => s + b.dates.length, 0);
+
+  const receiptsAwaitingPayment = confirmedBookings.filter((b) => b.agreedBreakdown?.billing?.status === 'receipt_sent');
+  const receiptsAwaitingSum = receiptsAwaitingPayment.reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+  const receiptsPaidSum = confirmedBookings
+    .filter((b) => b.agreedBreakdown?.billing?.status === 'paid')
+    .reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+
+  const breakdownByEntity = {};
+  const breakdownByWork = {};
+  for (const b of confirmedBookings) {
+    const entKey = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId)?.name || 'Entidade';
+    breakdownByEntity[entKey] = (breakdownByEntity[entKey] || 0) + Number(b.agreedGrossAmount || 0);
+    breakdownByWork[b.role] = (breakdownByWork[b.role] || 0) + Number(b.agreedGrossAmount || 0);
+  }
+  const maxEntityBar = Math.max(1, ...Object.values(breakdownByEntity));
+  const maxWorkBar = Math.max(1, ...Object.values(breakdownByWork));
+
+  const renderBillingBadge = (b) => {
+    if (b.status === 'negotiating') {
+      return `<span class="status-tag"><span class="dot dot-option"></span>Possível</span>`;
+    }
+    const bill = b.agreedBreakdown?.billing;
+    if (bill?.status === 'paid') {
+      return `<span class="status-tag"><span class="dot dot-free"></span>Pago${bill.receiptRef ? ` (${esc(bill.receiptRef)})` : ''}</span>`;
+    }
+    if (bill?.status === 'receipt_sent') {
+      return `<span class="status-tag"><span class="dot dot-option"></span>Recibo enviado · Aguarda pag.${bill.receiptRef ? ` (${esc(bill.receiptRef)})` : ''}</span>`;
+    }
+    return `<span class="status-tag"><span class="dot dot-external"></span>Por faturar</span>`;
+  };
 
   return `
-    <section class="metric-strip">
-      <div class="metric-cell">
-        <span class="metric-kicker">Volume Bruto Acumulado</span>
-        <span class="metric-val">${formatCurrency(grandTotal)}</span>
-        <span class="metric-sub">Valor pago pela entidade</span>
-      </div>
-      <div class="metric-cell">
-        <span class="metric-kicker">Evento Concluído</span>
-        <span class="metric-val">${formatCurrency(completedTotal)}</span>
-        <span class="metric-sub">Controlo interno fechado</span>
-      </div>
-      <div class="metric-cell">
-        <span class="metric-kicker">Confirmado em Carteira</span>
-        <span class="metric-val">${formatCurrency(confirmedTotal)}</span>
-        <span class="metric-sub">Datas fechadas futuras/atuais</span>
-      </div>
-      <div class="metric-cell">
-        <span class="metric-kicker">Média Diária (${totalDays}d)</span>
-        <span class="metric-val">${formatCurrency(avgPerDay)}</span>
-        <span class="metric-sub">Cachet bruto / dia</span>
-      </div>
-    </section>
-
-    <section class="panel">
+    <section class="panel no-print">
       <div class="panel-head">
         <div>
-          <div class="panel-title">${user.role === 'company' ? 'Repartição por Especialidade' : 'Repartição por Entidade Contratante'}</div>
-          <div class="panel-desc">Valores brutos sem descontos fiscais individuais</div>
+          <div class="panel-title">Filtros do Extrato & Faturação</div>
+          <div class="panel-desc">Analisa por mês, ano, entidade, tipo de trabalho e estado de pagamento</div>
         </div>
-        <div class="no-print" style="display:flex;gap:8px">
+        <div style="display:flex;gap:8px">
           <button class="btn btn-outline btn-xs" id="btn-export-csv">${ICON.download} Excel (CSV)</button>
           <button class="btn btn-outline btn-xs" id="btn-export-pdf">${ICON.print} Imprimir / PDF</button>
         </div>
       </div>
-      <div class="panel-body">
-        ${
-          Object.keys(breakdown).length === 0
-            ? `<span style="color:var(--ink-muted)">Sem movimentos registados.</span>`
-            : Object.entries(breakdown)
-                .sort((a, b) => b[1] - a[1])
-                .map(
-                  ([label, val]) => `
-                  <div class="breakdown-row">
-                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</span>
-                    <div class="meter"><div class="meter-fill" style="width:${Math.round((val / maxBar) * 100)}%"></div></div>
-                    <span class="num-col" style="font-weight:600">${formatCurrency(val)}</span>
-                  </div>`
-                )
-                .join('')
-        }
+      <div class="filter-bar">
+        <div class="field" style="margin:0;min-width:110px">
+          <label>Ano</label>
+          <select class="control mono" id="rflt-year">
+            <option value="all" ${rf.year === 'all' ? 'selected' : ''}>Todos</option>
+            ${yearsList.map((y) => `<option value="${y}" ${rf.year === y ? 'selected' : ''}>${y}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" style="margin:0;min-width:135px">
+          <label>Mês</label>
+          <select class="control" id="rflt-month">
+            <option value="all" ${rf.month === 'all' ? 'selected' : ''}>Todos os meses</option>
+            ${monthLabels.map(([m, lbl]) => `<option value="${m}" ${rf.month === m ? 'selected' : ''}>${lbl}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" style="margin:0;min-width:170px">
+          <label>${user.role === 'company' ? 'Técnico' : 'Empresa / Entidade'}</label>
+          <select class="control" id="rflt-entity">
+            <option value="all" ${rf.entity === 'all' ? 'selected' : ''}>Todas</option>
+            ${Array.from(entitiesMap.entries()).map(([id, name]) => `<option value="${id}" ${rf.entity === id ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" style="margin:0;min-width:165px">
+          <label>Tipo de Trabalho</label>
+          <select class="control" id="rflt-work">
+            <option value="all" ${rf.workType === 'all' ? 'selected' : ''}>Todos os tipos</option>
+            ${Array.from(workTypesSet).map((w) => `<option value="${esc(w)}" ${rf.workType === w ? 'selected' : ''}>${esc(w)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" style="margin:0;min-width:165px">
+          <label>Faturação</label>
+          <select class="control" id="rflt-billing">
+            <option value="all" ${rf.billingStatus === 'all' ? 'selected' : ''}>Todos</option>
+            <option value="pending" ${rf.billingStatus === 'pending' ? 'selected' : ''}>Por faturar</option>
+            <option value="receipt_sent" ${rf.billingStatus === 'receipt_sent' ? 'selected' : ''}>Recibo enviado / Por pagar</option>
+            <option value="paid" ${rf.billingStatus === 'paid' ? 'selected' : ''}>Pago</option>
+          </select>
+        </div>
       </div>
     </section>
 
+    <section class="metric-strip">
+      <div class="metric-cell">
+        <span class="metric-kicker"><span class="dot dot-confirmed"></span>Dinheiro Confirmado</span>
+        <span class="metric-val">${formatCurrency(confirmedTotal)}</span>
+        <span class="metric-sub">${confirmedBookings.length} trabalho(s) · ${totalConfirmedDays} dia(s) (${formatCurrency(completedTotal)} concluído)</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker"><span class="dot dot-option"></span>Possível Dinheiro</span>
+        <span class="metric-val">${formatCurrency(possibleTotal)}</span>
+        <span class="metric-sub">${negotiatingBookings.length} proposta(s) em negociação</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Perspetiva Total</span>
+        <span class="metric-val">${formatCurrency(perspectiveTotal)}</span>
+        <span class="metric-sub">Confirmado + Possível</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">${user.role === 'company' ? 'Recibos por Pagar' : 'Aguarda Pagamento'}</span>
+        <span class="metric-val">${formatCurrency(receiptsAwaitingSum)}</span>
+        <span class="metric-sub">${receiptsAwaitingPayment.length} recibo(s) · Pago: ${formatCurrency(receiptsPaidSum)}</span>
+      </div>
+    </section>
+
+    <div class="cols-2">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Por ${user.role === 'company' ? 'Técnico' : 'Empresa / Entidade'}</div>
+            <div class="panel-desc">Valores confirmados no período selecionado</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          ${
+            Object.keys(breakdownByEntity).length === 0
+              ? `<span style="color:var(--ink-muted)">Sem movimentos confirmados.</span>`
+              : Object.entries(breakdownByEntity)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(
+                    ([label, val]) => `
+                    <div class="breakdown-row">
+                      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</span>
+                      <div class="meter"><div class="meter-fill" style="width:${Math.round((val / maxEntityBar) * 100)}%"></div></div>
+                      <span class="num-col" style="font-weight:600">${formatCurrency(val)}</span>
+                    </div>`
+                  )
+                  .join('')
+          }
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Por Tipo de Trabalho</div>
+            <div class="panel-desc">Distribuição por função / especialidade</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          ${
+            Object.keys(breakdownByWork).length === 0
+              ? `<span style="color:var(--ink-muted)">Sem movimentos confirmados.</span>`
+              : Object.entries(breakdownByWork)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(
+                    ([label, val]) => `
+                    <div class="breakdown-row">
+                      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</span>
+                      <div class="meter"><div class="meter-fill" style="width:${Math.round((val / maxWorkBar) * 100)}%"></div></div>
+                      <span class="num-col" style="font-weight:600">${formatCurrency(val)}</span>
+                    </div>`
+                  )
+                  .join('')
+          }
+        </div>
+      </section>
+    </div>
+
     <section class="panel">
       <div class="panel-head">
-        <div class="panel-title">Extrato Detalhado de Eventos</div>
+        <div>
+          <div class="panel-title">Extrato Detalhado & Controlo de Faturação</div>
+          <div class="panel-desc">${
+            user.role === 'company'
+              ? 'Consulta recibos enviados pelos técnicos, valores em falta e marca pagamentos efetuados'
+              : 'Marca a tua faturação e envia o recibo diretamente para o email de faturação da empresa'
+          }</div>
+        </div>
       </div>
       <div class="table-scroll">
         <table class="ledger">
@@ -1851,32 +2184,126 @@ function renderReportsView(user) {
             <tr>
               <th>Evento</th>
               <th>${user.role === 'company' ? 'Técnico' : 'Entidade'}</th>
-              <th>Função</th>
+              <th>Tipo de Trabalho</th>
               <th>Período</th>
-              <th>Estado Interno</th>
+              <th>Estado</th>
+              <th>Faturação</th>
               <th class="num-col">Valor Bruto</th>
+              <th class="no-print">Ação Faturação</th>
             </tr>
           </thead>
           <tbody>
-            ${myBookings
-              .map((b) => {
-                const job = store.state.jobs.find((j) => j.id === b.jobId);
-                const other = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
-                return `<tr>
-                  <td style="font-weight:600">${esc(job?.title)}</td>
-                  <td>${esc(other?.name)}</td>
-                  <td>${esc(b.role)}</td>
-                  <td class="mono" style="font-size:12px">${formatDatePT(b.dates[0])} · ${b.dates.length}d</td>
-                  <td>${renderStatusTag(b.status)}</td>
-                  <td class="num-col" style="font-weight:600">${formatCurrency(b.agreedGrossAmount)}</td>
-                </tr>`;
-              })
-              .join('')}
+            ${
+              filteredAll.length === 0
+                ? `<tr><td colspan="8" style="color:var(--ink-muted);text-align:center;padding:18px">Sem registos para os filtros selecionados.</td></tr>`
+                : filteredAll
+                    .sort((a, b) => String(b.dates[0] || '').localeCompare(String(a.dates[0] || '')))
+                    .map((b) => {
+                      const job = store.state.jobs.find((j) => j.id === b.jobId);
+                      const other = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
+                      const lp = b.proposals[b.proposals.length - 1];
+                      const amount = b.status === 'negotiating' ? lp?.totalGross || 0 : b.agreedGrossAmount || 0;
+                      const bill = b.agreedBreakdown?.billing;
+                      let actionHtml = '—';
+                      if (b.status !== 'negotiating') {
+                        if (user.role === 'technician') {
+                          if (!bill || bill.status === 'pending') {
+                            actionHtml = `<button class="btn btn-solid btn-xs" data-open-billing="${b.id}">Enviar Recibo</button>`;
+                          } else if (bill.status === 'receipt_sent') {
+                            actionHtml = `<button class="btn btn-outline btn-xs" data-open-billing="${b.id}">Ver / Reenviar</button>`;
+                          } else {
+                            actionHtml = `<span class="mono" style="font-size:11px;color:var(--st-free)">Liquidado</span>`;
+                          }
+                        } else {
+                          if (bill?.status === 'receipt_sent') {
+                            actionHtml = `<button class="btn btn-approve btn-xs" data-mark-paid="${b.id}">Marcar Pago</button>`;
+                          } else if (bill?.status === 'paid') {
+                            actionHtml = `<span class="mono" style="font-size:11px;color:var(--st-free)">Pago</span>`;
+                          } else {
+                            actionHtml = `<span class="mono" style="font-size:11px;color:var(--ink-muted)">Sem recibo</span>`;
+                          }
+                        }
+                      }
+                      return `<tr>
+                        <td style="font-weight:600">${esc(job?.title || 'Trabalho')}</td>
+                        <td>${esc(other?.name)}</td>
+                        <td>${esc(b.role)}</td>
+                        <td class="mono" style="font-size:12px">${formatDatePT(b.dates[0])} · ${b.dates.length}d</td>
+                        <td>${renderStatusTag(b.status)}</td>
+                        <td>${renderBillingBadge(b)}</td>
+                        <td class="num-col" style="font-weight:600">${formatCurrency(amount)}</td>
+                        <td class="no-print">${actionHtml}</td>
+                      </tr>`;
+                    })
+                    .join('')
+            }
           </tbody>
         </table>
       </div>
     </section>
   `;
+}
+
+function openBillingReceiptModal(booking, user) {
+  const job = store.state.jobs.find((j) => j.id === booking.jobId);
+  const company = store.getUserById(booking.companyId);
+  const bill = booking.agreedBreakdown?.billing || {};
+  const defaultEmail = bill.receiptEmail || company?.billingEmail || company?.email || '';
+
+  openModal(
+    `Faturação — ${job?.title || 'Trabalho'}`,
+    `<form id="form-billing-receipt">
+      <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg-subtle);font-size:12.5px">
+        <div><strong>Entidade:</strong> ${esc(company?.name || 'Empresa')}</div>
+        <div><strong>Valor Bruto Acordado:</strong> <span class="mono">${formatCurrency(booking.agreedGrossAmount || 0)}</span></div>
+        <div><strong>Datas:</strong> <span class="mono">${booking.dates.map(formatDatePT).join(', ')}</span></div>
+      </div>
+      <div class="field">
+        <label>Email de Faturação da Empresa</label>
+        <input class="control" type="email" name="receiptEmail" value="${esc(defaultEmail)}" required placeholder="faturacao@empresa.pt" />
+      </div>
+      <div class="field">
+        <label>N.º / Referência do Recibo Verde ou Fatura (opcional)</label>
+        <input class="control mono" name="receiptRef" value="${esc(bill.receiptRef || '')}" placeholder="Ex.: FR 2026/042" />
+      </div>
+      <div class="field">
+        <label>Notas / IBAN / Link do Recibo (opcional)</label>
+        <textarea class="control" rows="2" name="notes" placeholder="Ex.: Recibo emitido no Portal das Finanças. IBAN PT50...">${esc(bill.notes || '')}</textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-solid">Registar "Recibo Enviado · Aguarda Pagamento"</button>
+      </div>
+    </form>`
+  );
+
+  document.getElementById('modal-cancel').onclick = closeModal;
+  document.getElementById('form-billing-receipt').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const receiptEmail = String(fd.get('receiptEmail') || '').trim();
+    const receiptRef = String(fd.get('receiptRef') || '').trim();
+    const notes = String(fd.get('notes') || '').trim();
+    const res = await store.updateBookingBilling(booking.id, user.id, {
+      status: 'receipt_sent',
+      receiptEmail,
+      receiptRef,
+      notes
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Erro ao registar faturação.');
+      return;
+    }
+    closeModal();
+    showToast('Recibo registado nos 2 lados (Aguarda pagamento).');
+    if (receiptEmail) {
+      const subject = encodeURIComponent(`Recibo — ${job?.title || 'Trabalho'} (${user.name})${receiptRef ? ` [${receiptRef}]` : ''}`);
+      const body = encodeURIComponent(
+        `Olá ${company?.name || ''},\n\nEnvio o recibo referente ao trabalho "${job?.title || 'Trabalho'}" (${booking.role}).\nDatas: ${booking.dates.map(formatDatePT).join(', ')}\nValor Bruto: ${formatCurrency(booking.agreedGrossAmount || 0)}${receiptRef ? `\nReferência: ${receiptRef}` : ''}${notes ? `\nNotas: ${notes}` : ''}\n\nCumprimentos,\n${user.name}`
+      );
+      window.open(`mailto:${encodeURIComponent(receiptEmail)}?subject=${subject}&body=${body}`, '_blank');
+    }
+  };
 }
 
 // ============================================================
@@ -1920,6 +2347,17 @@ function renderProfileView(user) {
                 <input class="control mono" name="${user.role === 'company' ? 'nif' : 'phone'}" value="${esc(user.role === 'company' ? user.nif || '' : user.phone || '')}" />
               </div>
             </div>
+            ${
+              user.role === 'technician'
+                ? `<div class="field">
+                     <label>Local de Casa / Ponto de Saída (para cálculo automático de tempo até aos eventos)</label>
+                     <input class="control" name="homeAddress" placeholder="Ex.: Almada, Setúbal ou Rua da República, Porto" value="${esc(user.homeAddress || '')}" />
+                   </div>`
+                : `<div class="field">
+                     <label>Email de Faturação da Empresa (recebe recibos enviados pelos técnicos)</label>
+                     <input class="control" type="email" name="billingEmail" placeholder="${esc(user.email)}" value="${esc(user.billingEmail || '')}" />
+                   </div>`
+            }
             <div class="field">
               <label>Apresentação Técnica</label>
               <textarea class="control" rows="3" name="bio">${esc(user.bio || '')}</textarea>
@@ -1984,6 +2422,52 @@ function renderProfileView(user) {
                  </div>`
               : ''
           }
+        </div>
+      </section>
+    </div>
+
+    <div class="cols-2" style="margin-top:14px">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Saída iCal — Freework para Google / Apple / Outlook</div>
+            <div class="panel-desc">Subscreve o feed ou exporta ficheiro .ics</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex;gap:6px;margin-bottom:10px">
+            <input class="control mono" style="flex:1;font-size:11.5px" readonly value="${esc(`${window.location.origin}/api/calendar/${user.id}.ics`)}" id="ics-sub-url" />
+            <button class="btn btn-outline" id="btn-copy-ics-url">Copiar URL</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-solid btn-xs" id="btn-download-ics">${ICON.download} Exportar .ics</button>
+            <a class="btn btn-outline btn-xs" target="_blank" href="https://calendar.google.com/calendar/u/0/r/settings/addbyurl">Google Calendar</a>
+            <a class="btn btn-outline btn-xs" target="_blank" href="https://outlook.live.com/calendar/0/addcalendar">Outlook</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Entrada Bidirecional — Bloquear Dias Ocupados</div>
+            <div class="panel-desc">Importa eventos do Google, Apple iCloud ou Outlook</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex;gap:6px;margin-bottom:10px">
+            <input class="control mono" style="flex:1;font-size:11.5px" placeholder="https://calendar.google.com/calendar/ical/..." id="external-ics-url" value="${esc(user.calendarSync?.externalFeedUrl || '')}" />
+            <button class="btn btn-solid" id="btn-sync-ics-url">Sincronizar</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <label class="btn btn-outline btn-xs" style="cursor:pointer">
+              Carregar ficheiro .ics
+              <input type="file" accept=".ics,text/calendar" id="input-import-ics-file" style="display:none" />
+            </label>
+            <span class="mono" style="font-size:11px;color:var(--ink-muted)">
+              ${user.calendarSync?.lastSyncAt ? `Sync: ${new Date(user.calendarSync.lastSyncAt).toLocaleString('pt-PT')}` : 'Sem feed externo ativo'}
+            </span>
+          </div>
         </div>
       </section>
     </div>
@@ -2723,8 +3207,15 @@ function openCalendarDayModal(user, dateStr) {
   document.getElementById('modal-cancel').onclick = closeModal;
   document.querySelectorAll('[data-cal-open-booking]').forEach((btn) => {
     btn.onclick = () => {
-      ui.selectedBookingId = btn.dataset.calOpenBooking;
-      ui.tab = 'chat';
+      const bId = btn.dataset.calOpenBooking;
+      const bk = store.state.bookings.find((x) => x.id === bId);
+      if (bk && bk.status !== 'negotiating') {
+        ui.highlightBookingId = bId;
+        ui.tab = 'dashboard';
+      } else {
+        ui.selectedBookingId = bId;
+        ui.tab = 'chat';
+      }
       closeModal();
       render();
     };
@@ -2839,13 +3330,56 @@ function bindGlobalEvents(user) {
           : list
               .slice(0, 15)
               .map(
-                (n) => `<div style="padding:9px 0;border-bottom:1px solid var(--border)">
-                  <div style="font-weight:600;font-size:12.5px">${esc(n.title)}</div>
-                  <div style="font-size:12px;color:var(--ink-secondary)">${esc(n.body)}</div>
-                </div>`
+                (n) => `<button type="button" class="notif-item-btn" data-notif-id="${esc(n.id)}" style="width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--border);padding:10px 6px;cursor:pointer;display:block;color:inherit">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+                    <span style="font-weight:600;font-size:12.5px">${esc(n.title)}</span>
+                    <span class="mono" style="font-size:10.5px;color:var(--ink-muted)">Abrir →</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">${esc(n.body)}</div>
+                </button>`
               )
               .join('')
       );
+
+      document.querySelectorAll('[data-notif-id]').forEach((btn) => {
+        btn.onclick = () => {
+          const notif = list.find((x) => x.id === btn.dataset.notifId);
+          closeModal();
+          if (!notif) return;
+          const text = normText(`${notif.title} ${notif.body}`);
+
+          if (text.includes('recibo') || text.includes('pagamento') || text.includes('fatur')) {
+            ui.tab = 'reports';
+            render();
+            return;
+          }
+
+          const myBks = store.state.bookings.filter(
+            (b) => b.technicianId === user.id || b.companyId === user.id
+          );
+          const matchedBk = myBks.find((b) => {
+            const j = store.state.jobs.find((x) => x.id === b.jobId);
+            return j && j.title && text.includes(normText(j.title));
+          });
+
+          if (matchedBk) {
+            ui.selectedBookingId = matchedBk.id;
+            ui.chatTab = matchedBk.status === 'negotiating' ? 'active' : 'closed';
+            ui.tab = 'chat';
+            render();
+            return;
+          }
+
+          if (text.includes('proposta') || text.includes('mensagem') || text.includes('negoci') || text.includes('convite') || text.includes('confirmad') || text.includes('fechad')) {
+            ui.tab = 'chat';
+            render();
+            return;
+          }
+
+          ui.tab = 'calendar';
+          render();
+        };
+      });
     };
   }
 
@@ -2874,6 +3408,57 @@ function bindTabEvents(user) {
       ui.selectedBookingId = el.dataset.openBooking;
       ui.tab = 'chat';
       render();
+    };
+  });
+
+  document.querySelectorAll('[data-goto-service-sheet]').forEach((el) => {
+    el.onclick = () => {
+      ui.highlightBookingId = el.dataset.gotoServiceSheet;
+      ui.tab = 'dashboard';
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-job-cat]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.jobCategory = btn.dataset.jobCat;
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-chat-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.chatTab = btn.dataset.chatTab;
+      ui.selectedBookingId = null;
+      render();
+    };
+  });
+
+  const bindReportFilter = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.onchange = () => {
+      ui.reportFilters[key] = el.value;
+      render();
+    };
+  };
+  bindReportFilter('rflt-year', 'year');
+  bindReportFilter('rflt-month', 'month');
+  bindReportFilter('rflt-entity', 'entity');
+  bindReportFilter('rflt-work', 'workType');
+  bindReportFilter('rflt-billing', 'billingStatus');
+
+  document.querySelectorAll('[data-open-billing]').forEach((btn) => {
+    btn.onclick = () => {
+      const bk = store.state.bookings.find((b) => b.id === btn.dataset.openBilling);
+      if (bk) openBillingReceiptModal(bk, user);
+    };
+  });
+
+  document.querySelectorAll('[data-mark-paid]').forEach((btn) => {
+    btn.onclick = async () => {
+      const res = await store.updateBookingBilling(btn.dataset.markPaid, user.id, { status: 'paid' });
+      showToast(res.ok ? 'Pagamento confirmado e técnico notificado.' : res.error || 'Erro ao marcar pagamento.');
     };
   });
 
@@ -3079,7 +3664,7 @@ function bindTabEvents(user) {
         res.ok
           ? res.pendingOther
             ? 'Proposta aceite. A aguardar confirmação da outra parte.'
-            : 'Data fechada. Agenda bloqueada.'
+            : 'Data fechada! Email de confirmação enviado para ambos.'
           : res.error || 'Erro ao aceitar proposta.'
       );
     };
@@ -3153,6 +3738,8 @@ function bindTabEvents(user) {
         district: fd.get('district'),
         nif: user.role === 'company' ? fd.get('nif') : user.nif,
         phone: user.role === 'technician' ? fd.get('phone') : user.phone,
+        homeAddress: user.role === 'technician' ? fd.get('homeAddress') : undefined,
+        billingEmail: user.role === 'company' ? fd.get('billingEmail') : undefined,
         bio: fd.get('bio'),
         portfolioNotes: fd.get('portfolioNotes'),
         portfolioLinks: link ? [link] : [],
