@@ -196,6 +196,13 @@ class FreeworkStore {
   }
 
   async init() {
+    supabase.auth.onAuthStateChange((event, session) => {
+      // Defer async work outside the auth lock to avoid supabase-js v2 Web Lock deadlocks
+      setTimeout(() => {
+        this._handleAuthChange(event, session);
+      }, 0);
+    });
+
     const failsafe = setTimeout(() => {
       if (!this.state.ready) {
         this.state.ready = true;
@@ -217,13 +224,6 @@ class FreeworkStore {
       this.state.ready = true;
       this.notify();
     }
-
-    supabase.auth.onAuthStateChange((event, session) => {
-      // Defer async work outside the auth lock to avoid supabase-js v2 Web Lock deadlocks
-      setTimeout(() => {
-        this._handleAuthChange(event, session);
-      }, 0);
-    });
   }
 
   async _handleAuthChange(event, session) {
@@ -388,6 +388,12 @@ class FreeworkStore {
       password
     });
     if (error) return { ok: false, error: error.message };
+    if (data?.session) {
+      this.state.session = data.session;
+      this.state.ready = true;
+      await this.loadAll();
+      this._startRealtime();
+    }
     return { ok: true, session: data.session };
   }
 
@@ -409,6 +415,12 @@ class FreeworkStore {
       }
     });
     if (error) return { ok: false, error: error.message };
+    if (data?.session) {
+      this.state.session = data.session;
+      this.state.ready = true;
+      await this.loadAll();
+      this._startRealtime();
+    }
     const needsEmailConfirmation = !data.session;
     return { ok: true, needsEmailConfirmation };
   }
