@@ -2644,7 +2644,7 @@ function openCalendarDayModal(user, dateStr) {
     document.querySelectorAll('[data-cal-open-booking]').forEach((btn) => {
       btn.onclick = () => {
         ui.selectedBookingId = btn.dataset.calOpenBooking;
-        ui.tab = 'negotiations';
+        ui.tab = 'chat';
         closeModal();
         render();
       };
@@ -2724,7 +2724,7 @@ function openCalendarDayModal(user, dateStr) {
   document.querySelectorAll('[data-cal-open-booking]').forEach((btn) => {
     btn.onclick = () => {
       ui.selectedBookingId = btn.dataset.calOpenBooking;
-      ui.tab = 'negotiations';
+      ui.tab = 'chat';
       closeModal();
       render();
     };
