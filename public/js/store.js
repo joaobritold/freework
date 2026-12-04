@@ -997,7 +997,18 @@ class FreeworkStore {
   async updateBookingBilling(
     bookingId,
     userId,
-    { status, receiptRef = '', receiptEmail = '', notes = '', receiptFileName, receiptFileDataUrl }
+    {
+      status,
+      receiptRef = '',
+      receiptEmail = '',
+      notes = '',
+      receiptFileName,
+      receiptFileDataUrl,
+      paymentProofFileName,
+      paymentProofDataUrl,
+      paymentProofHash,
+      paymentProofAudit
+    }
   ) {
     const b = this.state.bookings.find((x) => x.id === bookingId);
     if (!b) return { ok: false, error: 'Marcação não encontrada.' };
@@ -1011,6 +1022,10 @@ class FreeworkStore {
       notes: notes !== undefined ? String(notes).trim() : prevBilling.notes || '',
       receiptFileName: receiptFileName !== undefined ? receiptFileName : prevBilling.receiptFileName || '',
       receiptFileDataUrl: receiptFileDataUrl !== undefined ? receiptFileDataUrl : prevBilling.receiptFileDataUrl || '',
+      paymentProofFileName: paymentProofFileName !== undefined ? paymentProofFileName : prevBilling.paymentProofFileName || '',
+      paymentProofDataUrl: paymentProofDataUrl !== undefined ? paymentProofDataUrl : prevBilling.paymentProofDataUrl || '',
+      paymentProofHash: paymentProofHash !== undefined ? paymentProofHash : prevBilling.paymentProofHash || '',
+      paymentProofAudit: paymentProofAudit !== undefined ? paymentProofAudit : prevBilling.paymentProofAudit || null,
       updatedAt: nowIso
     };
     if (status === 'receipt_sent' && !nextBilling.sentAt) nextBilling.sentAt = nowIso;

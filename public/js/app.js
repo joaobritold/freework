@@ -2206,7 +2206,10 @@ function renderReportsView(user) {
                       const bill = b.agreedBreakdown?.billing;
                       let actionHtml = '—';
                       const pdfLinkHtml = bill?.receiptFileDataUrl
-                        ? `<a class="btn btn-outline btn-xs" href="${esc(bill.receiptFileDataUrl)}" download="${esc(bill.receiptFileName || 'recibo.pdf')}" title="Descarregar PDF do recibo">${ICON.download} PDF</a>`
+                        ? `<a class="btn btn-outline btn-xs" href="${esc(bill.receiptFileDataUrl)}" download="${esc(bill.receiptFileName || 'recibo.pdf')}" title="Descarregar PDF do recibo">${ICON.download} Recibo</a>`
+                        : '';
+                      const proofLinkHtml = bill?.paymentProofDataUrl
+                        ? `<a class="btn btn-outline btn-xs" href="${esc(bill.paymentProofDataUrl)}" download="${esc(bill.paymentProofFileName || 'comprovativo.pdf')}" title="Descarregar comprovativo de pagamento">${ICON.download} Comprovativo</a>`
                         : '';
                       if (b.status !== 'negotiating') {
                         if (user.role === 'technician') {
@@ -2215,13 +2218,13 @@ function renderReportsView(user) {
                           } else if (bill.status === 'receipt_sent') {
                             actionHtml = `<div style="display:flex;gap:6px;flex-wrap:wrap">${pdfLinkHtml}<button class="btn btn-outline btn-xs" data-open-billing="${b.id}">Ver / Reenviar</button></div>`;
                           } else {
-                            actionHtml = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${pdfLinkHtml}<span class="mono" style="font-size:11px;color:var(--st-free)">Liquidado</span></div>`;
+                            actionHtml = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${pdfLinkHtml}${proofLinkHtml}<span class="mono" style="font-size:11px;color:var(--st-free)">Liquidado</span></div>`;
                           }
                         } else {
                           if (bill?.status === 'receipt_sent') {
-                            actionHtml = `<div style="display:flex;gap:6px;flex-wrap:wrap">${pdfLinkHtml}<button class="btn btn-approve btn-xs" data-mark-paid="${b.id}">Marcar Pago</button></div>`;
+                            actionHtml = `<div style="display:flex;gap:6px;flex-wrap:wrap">${pdfLinkHtml}<button class="btn btn-approve btn-xs" data-mark-paid="${b.id}">Juntar Comprovativo & Pagar</button></div>`;
                           } else if (bill?.status === 'paid') {
-                            actionHtml = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${pdfLinkHtml}<span class="mono" style="font-size:11px;color:var(--st-free)">Pago</span></div>`;
+                            actionHtml = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${pdfLinkHtml}${proofLinkHtml}<span class="mono" style="font-size:11px;color:var(--st-free)">Pago</span></div>`;
                           } else {
                             actionHtml = `<span class="mono" style="font-size:11px;color:var(--ink-muted)">Sem recibo</span>`;
                           }
@@ -2343,6 +2346,314 @@ function openBillingReceiptModal(booking, user) {
       );
       window.open(`mailto:${encodeURIComponent(receiptEmail)}?subject=${subject}&body=${body}`, '_blank');
     }
+  };
+}
+
+async function computeFileSha256(arrayBuffer) {
+  try {
+    const hashBuf = await crypto.subtle.digest('SHA-256', arrayBuffer);
+    return Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch (_) {
+    return 'hash_' + arrayBuffer.byteLength;
+  }
+}
+
+async function extractPdfTextBestEffort(bytes) {
+  const decoder = new TextDecoder('latin1');
+  const raw = decoder.decode(bytes);
+  let extracted = raw;
+
+  if (typeof DecompressionStream !== 'undefined') {
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    let match;
+    let count = 0;
+    while ((match = streamRegex.exec(raw)) !== null && count < 40) {
+      count++;
+      const str = match[1];
+      const buf = new Uint8Array(str.length);
+      for (let i = 0; i < str.length; i++) buf[i] = str.charCodeAt(i) & 0xff;
+      try {
+        const ds = new DecompressionStream('deflate');
+        const writer = ds.writable.getWriter();
+        writer.write(buf);
+        writer.close();
+        const out = await new Response(ds.readable).arrayBuffer();
+        extracted += '\n' + decoder.decode(out);
+      } catch (_) {}
+    }
+  }
+  return extracted;
+}
+
+function parseAmountsFromText(text) {
+  const results = [];
+  const regex = /(?:€|EUR)?\s*(\d{1,3}(?:[.\s]\d{3})*(?:,\d{2})|\d+(?:[.,]\d{2}))\s*(?:€|EUR)?/gi;
+  let m;
+  while ((m = regex.exec(text)) !== null) {
+    const rawNum = m[1].replace(/\s/g, '');
+    let normalized = rawNum;
+    if (rawNum.includes(',') && rawNum.includes('.')) {
+      normalized = rawNum.replace(/\./g, '').replace(',', '.');
+    } else if (rawNum.includes(',')) {
+      normalized = rawNum.replace(',', '.');
+    }
+    const val = Number(normalized);
+    if (Number.isFinite(val) && val > 0 && val < 1000000) {
+      results.push(Number(val.toFixed(2)));
+    }
+  }
+  return Array.from(new Set(results));
+}
+
+async function analyzePaymentProofFile(file, booking, tech) {
+  const expectedAmount = Number(booking.agreedGrossAmount || 0);
+  const checks = [];
+  let blocked = false;
+  let blockReason = '';
+
+  const arrayBuffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+  const hash = await computeFileSha256(arrayBuffer);
+
+  // 1. Magic bytes (integridade do ficheiro)
+  const isPdfMagic = bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+  const isPngMagic = bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  const isJpgMagic = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isWebpMagic =
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+
+  if (!isPdfMagic && !isPngMagic && !isJpgMagic && !isWebpMagic) {
+    blocked = true;
+    blockReason = 'Ficheiro inválido ou com extensão falsificada (não é um PDF nem imagem válida).';
+    checks.push({ ok: false, label: 'Integridade do ficheiro', detail: 'Assinatura binária inválida' });
+    return { status: 'blocked', blocked, blockReason, hash, checks, detectedAmounts: [] };
+  }
+  checks.push({
+    ok: true,
+    label: 'Integridade do ficheiro',
+    detail: isPdfMagic ? 'PDF válido (%PDF)' : 'Imagem válida'
+  });
+
+  // 2. Deteção de comprovativo duplicado (SHA-256)
+  const duplicateBooking = store.state.bookings.find(
+    (b) => b.id !== booking.id && b.agreedBreakdown?.billing?.paymentProofHash === hash
+  );
+  if (duplicateBooking) {
+    blocked = true;
+    blockReason = 'Este comprovativo já foi utilizado noutro pagamento (duplicado detetado por SHA-256).';
+    checks.push({ ok: false, label: 'Unicidade (Antifraude)', detail: 'Duplicado detetado noutra marcação!' });
+    return { status: 'blocked', blocked, blockReason, hash, checks, detectedAmounts: [] };
+  }
+  checks.push({ ok: true, label: 'Unicidade (SHA-256)', detail: 'Comprovativo único (não reutilizado)' });
+
+  let detectedAmounts = [];
+  if (isPdfMagic) {
+    const rawText = await extractPdfTextBestEffort(bytes);
+    const norm = normText(rawText);
+
+    // 3. Metadados de software de edição gráfica (sinal de adulteração)
+    const suspiciousTools = ['photoshop', 'canva', 'illustrator', 'gimp', 'inkscape', 'paint.net', 'figma'];
+    const foundEditor = suspiciousTools.find((t) => norm.includes(t));
+    if (foundEditor) {
+      blocked = true;
+      blockReason = `Detetado software de edição gráfica nos metadados do PDF (${foundEditor}). Envia o comprovativo original do banco.`;
+      checks.push({ ok: false, label: 'Origem do PDF', detail: `Editado com ${foundEditor} (suspeito)` });
+      return { status: 'blocked', blocked, blockReason, hash, checks, detectedAmounts: [] };
+    }
+    checks.push({ ok: true, label: 'Origem do PDF', detail: 'Sem sinais de edição gráfica nos metadados' });
+
+    // 4. Análise de montante
+    detectedAmounts = parseAmountsFromText(rawText);
+    const exactMatch = detectedAmounts.some((v) => Math.abs(v - expectedAmount) <= 0.01);
+    if (detectedAmounts.length > 0 && exactMatch) {
+      checks.push({
+        ok: true,
+        label: 'Montante verificado',
+        detail: `Valor ${formatCurrency(expectedAmount)} encontrado no comprovativo`
+      });
+    } else if (detectedAmounts.length > 0 && !exactMatch) {
+      blocked = true;
+      blockReason = `Montante divergente! Esperado ${formatCurrency(expectedAmount)}, mas o comprovativo apresenta: ${detectedAmounts.slice(0, 5).map(formatCurrency).join(', ')}.`;
+      checks.push({
+        ok: false,
+        label: 'Montante verificado',
+        detail: `Divergente (encontrado: ${detectedAmounts.slice(0, 4).map(formatCurrency).join(', ')})`
+      });
+      return { status: 'blocked', blocked, blockReason, hash, checks, detectedAmounts };
+    } else {
+      checks.push({
+        ok: 'warn',
+        label: 'Montante (PDF sem texto)',
+        detail: 'PDF digitalizado/imagem — não foi possível ler texto automaticamente'
+      });
+    }
+
+    // 5. Termos bancários / IBAN / Beneficiário
+    const hasIban = /PT50[\s0-9]{21,28}/i.test(rawText);
+    const bankKeywords = ['transferencia', 'comprovativo', 'sepa', 'mb way', 'mbway', 'ordenante', 'beneficiario', 'montante', 'iban', 'montepio', 'millennium', 'santander', 'cgd', 'novobanco', 'bpi', 'activobank', 'revolut', 'moey'];
+    const hasBankTerm = bankKeywords.some((k) => norm.includes(k));
+    checks.push({
+      ok: hasIban || hasBankTerm ? true : 'warn',
+      label: 'Elementos bancários',
+      detail: hasIban ? 'IBAN PT50 detetado' : hasBankTerm ? 'Termos bancários detetados' : 'Sem termos bancários legíveis'
+    });
+
+    if (tech?.name) {
+      const nameParts = normText(tech.name).split(/\s+/).filter((p) => p.length >= 3);
+      const nameFound = nameParts.some((p) => norm.includes(p));
+      checks.push({
+        ok: nameFound ? true : 'warn',
+        label: 'Beneficiário',
+        detail: nameFound ? `Nome "${tech.name}" detetado` : 'Nome não detetado no texto'
+      });
+    }
+  } else {
+    checks.push({
+      ok: 'warn',
+      label: 'Análise de montante (Imagem)',
+      detail: 'Preferível PDF original do banco para validação automática do montante'
+    });
+  }
+
+  const hasWarn = checks.some((c) => c.ok === 'warn');
+  return {
+    status: hasWarn ? 'warning' : 'verified',
+    blocked: false,
+    blockReason: '',
+    hash,
+    checks,
+    detectedAmounts
+  };
+}
+
+function openPaymentProofModal(booking, user) {
+  const job = store.state.jobs.find((j) => j.id === booking.jobId);
+  const tech = store.getUserById(booking.technicianId);
+  const expectedAmount = Number(booking.agreedGrossAmount || 0);
+
+  openModal(
+    `Comprovativo de Pagamento — ${job?.title || 'Trabalho'}`,
+    `<form id="form-payment-proof">
+      <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg-subtle);font-size:12.5px">
+        <div><strong>Técnico:</strong> ${esc(tech?.name || 'Técnico')}</div>
+        <div><strong>Valor Bruto a Pagar:</strong> <span class="mono" style="font-weight:700">${formatCurrency(expectedAmount)}</span></div>
+        <div><strong>Datas:</strong> <span class="mono">${booking.dates.map(formatDatePT).join(', ')}</span></div>
+      </div>
+
+      <div class="field">
+        <label>Comprovativo Bancário (PDF original recomendado, ou imagem · máx. 3 MB)</label>
+        <input class="control" type="file" id="input-payment-proof" accept="application/pdf,.pdf,image/png,image/jpeg,image/webp" required />
+        <div style="font-size:11.5px;color:var(--ink-muted);margin-top:4px">
+          O sistema analisa automaticamente a integridade, duplicação (SHA-256), metadados de edição e o montante de ${formatCurrency(expectedAmount)}.
+        </div>
+      </div>
+
+      <div id="proof-audit-result" style="margin:12px 0"></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-approve" id="btn-confirm-payment" disabled>Confirmar Pagamento</button>
+      </div>
+    </form>`
+  );
+
+  let currentFile = null;
+  let currentAudit = null;
+  let currentDataUrl = '';
+
+  const fileInput = document.getElementById('input-payment-proof');
+  const auditBox = document.getElementById('proof-audit-result');
+  const confirmBtn = document.getElementById('btn-confirm-payment');
+  document.getElementById('modal-cancel').onclick = closeModal;
+
+  fileInput.onchange = async () => {
+    const file = fileInput.files && fileInput.files[0];
+    currentFile = null;
+    currentAudit = null;
+    currentDataUrl = '';
+    confirmBtn.disabled = true;
+
+    if (!file) {
+      auditBox.innerHTML = '';
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      auditBox.innerHTML = `<div style="padding:10px;border:1px solid var(--st-danger);border-radius:var(--r-sm);color:var(--st-danger);font-size:12px">O ficheiro excede o limite de 3 MB.</div>`;
+      return;
+    }
+
+    auditBox.innerHTML = `<div style="font-size:12px;color:var(--ink-muted)">A analisar comprovativo...</div>`;
+    const audit = await analyzePaymentProofFile(file, booking, tech);
+    currentAudit = audit;
+
+    const borderColor = audit.blocked
+      ? 'var(--st-danger)'
+      : audit.status === 'verified'
+      ? 'var(--st-free)'
+      : 'var(--st-option)';
+    const titleText = audit.blocked
+      ? 'Bloqueado — Possível fraude ou divergência'
+      : audit.status === 'verified'
+      ? 'Comprovativo verificado automaticamente'
+      : 'Verificação parcial (sem leitura automática de texto)';
+
+    auditBox.innerHTML = `
+      <div style="padding:12px;border:1px solid ${borderColor};border-radius:var(--r-sm);background:var(--bg-subtle);font-size:12px">
+        <div style="font-weight:600;color:${borderColor};margin-bottom:6px">${esc(titleText)}</div>
+        ${audit.blockReason ? `<div style="color:var(--st-danger);margin-bottom:8px;font-weight:500">${esc(audit.blockReason)}</div>` : ''}
+        <div style="display:flex;flex-direction:column;gap:4px">
+          ${audit.checks
+            .map(
+              (c) => `<div>
+                <span class="dot ${c.ok === true ? 'dot-free' : c.ok === false ? 'dot-danger' : 'dot-option'}"></span>
+                <strong>${esc(c.label)}:</strong> <span style="color:var(--ink-secondary)">${esc(c.detail)}</span>
+              </div>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+
+    if (!audit.blocked) {
+      currentFile = file;
+      currentDataUrl = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(new Error('Erro ao ler ficheiro'));
+        r.readAsDataURL(file);
+      });
+      confirmBtn.disabled = false;
+    }
+  };
+
+  document.getElementById('form-payment-proof').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!currentFile || !currentAudit || currentAudit.blocked) {
+      showToast('Anexa um comprovativo válido antes de marcar como pago.');
+      return;
+    }
+    confirmBtn.disabled = true;
+    const res = await store.updateBookingBilling(booking.id, user.id, {
+      status: 'paid',
+      paymentProofFileName: currentFile.name,
+      paymentProofDataUrl: currentDataUrl,
+      paymentProofHash: currentAudit.hash,
+      paymentProofAudit: {
+        status: currentAudit.status,
+        checks: currentAudit.checks,
+        analyzedAt: new Date().toISOString()
+      }
+    });
+    if (!res.ok) {
+      confirmBtn.disabled = false;
+      showToast(res.error || 'Erro ao confirmar pagamento.');
+      return;
+    }
+    closeModal();
+    showToast('Pagamento confirmado com comprovativo verificado e técnico notificado.');
   };
 }
 
@@ -3496,9 +3807,9 @@ function bindTabEvents(user) {
   });
 
   document.querySelectorAll('[data-mark-paid]').forEach((btn) => {
-    btn.onclick = async () => {
-      const res = await store.updateBookingBilling(btn.dataset.markPaid, user.id, { status: 'paid' });
-      showToast(res.ok ? 'Pagamento confirmado e técnico notificado.' : res.error || 'Erro ao marcar pagamento.');
+    btn.onclick = () => {
+      const bk = store.state.bookings.find((b) => b.id === btn.dataset.markPaid);
+      if (bk) openPaymentProofModal(bk, user);
     };
   });
 
