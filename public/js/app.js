@@ -2218,10 +2218,14 @@ function renderSlotInputRow() {
 function openProposalModal({ mode, jobId, slotId, technicianId, companyId, bookingId, initiator }) {
   const isCounter = mode === 'counter';
   const existingBooking = bookingId ? store.state.bookings.find((b) => b.id === bookingId) : null;
+  const latestProp = existingBooking?.proposals?.[existingBooking.proposals.length - 1] || null;
   const companyJobs = companyId ? store.state.jobs.filter((j) => j.companyId === companyId && j.status === 'open') : [];
   const job = jobId ? store.state.jobs.find((j) => j.id === jobId) : companyJobs[0];
   const slot = job && slotId ? job.slots.find((s) => s.id === slotId) : job?.slots[0];
   const daysList = existingBooking ? existingBooking.dates : slot ? slot.dates : [];
+  const defaultDailyRate = isCounter && latestProp ? latestProp.dailyRate : (slot?.suggestedDailyRate || 150);
+  const defaultExtraAmount = isCounter && latestProp?.extras?.[0] ? latestProp.extras[0].amount : 0;
+  const defaultExtraLabel = isCounter && latestProp?.extras?.[0] ? latestProp.extras[0].label : '';
 
   if (!isCounter && !job) {
     showToast('Cria primeiro um trabalho antes de enviar convite.');
@@ -2277,17 +2281,17 @@ function openProposalModal({ mode, jobId, slotId, technicianId, companyId, booki
       <div class="field-grid">
         <div class="field">
           <label>Cachet Diário Bruto (€)</label>
-          <input class="control mono" type="number" min="0" step="5" name="dailyRate" value="${slot?.suggestedDailyRate || 150}" required />
+          <input class="control mono" type="number" min="0" step="5" name="dailyRate" value="${defaultDailyRate}" required />
         </div>
         <div class="field">
           <label>Valor de Extras (€ opcional)</label>
-          <input class="control mono" type="number" min="0" step="5" name="extraAmount" value="0" />
+          <input class="control mono" type="number" min="0" step="5" name="extraAmount" value="${defaultExtraAmount}" />
         </div>
       </div>
       <div class="field-grid">
         <div class="field">
           <label>Descrição dos Extras</label>
-          <input class="control" name="extraLabel" placeholder="Ex.: Km / Per diem / Horas extra" />
+          <input class="control" name="extraLabel" value="${esc(defaultExtraLabel)}" placeholder="Ex.: Km / Per diem / Horas extra" />
         </div>
         <div class="field">
           <label>Observação</label>
