@@ -1373,3 +1373,86 @@ textarea.control {
   background: var(--st-free);
   flex-shrink: 0;
 }
+
+/* ─── Mini Calendar (Date Range Picker in Modals) ─────────────── */
+.mini-cal {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-subtle);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.mini-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.mini-cal-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mini-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.mini-cal-dow {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding: 2px 0 4px;
+  text-transform: uppercase;
+}
+
+.mini-cal-day {
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.mini-cal-day:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.mini-cal-day.is-today {
+  border-color: var(--ink-muted);
+}
+
+.mini-cal-day.in-range {
+  background: rgba(56, 139, 253, 0.18);
+  color: var(--ink);
+}
+
+.mini-cal-day.is-edge {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.mini-cal-summary {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}

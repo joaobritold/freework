@@ -959,7 +959,7 @@ function renderJobsView(user) {
                           <span style="font-weight:600;font-size:14px">${esc(job.title)}</span>
                           <span style="color:var(--ink-muted);font-size:12px;margin-left:8px">${esc(job.location)}</span>
                         </div>
-                        <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)</span>
+                        <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)${job.startTime && job.endTime ? ` · ${job.startTime}–${job.endTime}` : ''}</span>
                       </div>
                       ${job.description ? `<p style="font-size:12.5px;color:var(--ink-secondary);margin-top:4px">${esc(job.description)}</p>` : ''}
                       <div class="slot-table">
@@ -1317,7 +1317,7 @@ function renderJobsView(user) {
                       </div>
                       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                         <span class="tech-tag">${esc(job.district)}</span>
-                        <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${esc(job.location)} · ${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)</span>
+                        <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${esc(job.location)} · ${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)${job.startTime && job.endTime ? ` · ${job.startTime}–${job.endTime}` : ''}</span>
                         <button class="btn btn-outline btn-xs" data-view-profile="${job.companyId}">Ficha Empresa</button>
                       </div>
                     </div>
@@ -1886,8 +1886,20 @@ function renderBackofficeView() {
 // MODAIS
 // ============================================================
 function openCreateJobModal(company) {
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
   const in3 = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
+
+  let selStart = today;
+  let selEnd = in3;
+  let pickingEnd = false;
+  let viewYear = now.getFullYear();
+  let viewMonth = now.getMonth();
+
+  const monthNames = [
+    'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+  ];
 
   openModal(
     'Novo Trabalho Multi-dia',
@@ -1908,16 +1920,31 @@ function openCreateJobModal(company) {
           </select>
         </div>
       </div>
+
       <div class="field-grid">
         <div class="field">
           <label>Data de Início</label>
-          <input class="control mono" type="date" name="startDate" value="${today}" required />
+          <input class="control mono" type="date" name="startDate" id="job-start-date" value="${today}" required />
         </div>
         <div class="field">
           <label>Data de Fim</label>
-          <input class="control mono" type="date" name="endDate" value="${in3}" required />
+          <input class="control mono" type="date" name="endDate" id="job-end-date" value="${in3}" required />
         </div>
       </div>
+
+      <div class="mini-cal" id="job-mini-cal"></div>
+
+      <div class="field-grid">
+        <div class="field">
+          <label>Hora de Início</label>
+          <input class="control mono" type="time" name="startTime" value="09:00" required />
+        </div>
+        <div class="field">
+          <label>Hora de Fim</label>
+          <input class="control mono" type="time" name="endTime" value="19:00" required />
+        </div>
+      </div>
+
       <div class="field">
         <label>Notas de Operação</label>
         <textarea class="control" rows="2" name="description" placeholder="Horários previstos de carga, montagem, operação e desmontagem..."></textarea>
@@ -1937,6 +1964,104 @@ function openCreateJobModal(company) {
       </div>
     </form>`
   );
+
+  const startInput = document.getElementById('job-start-date');
+  const endInput = document.getElementById('job-end-date');
+  const miniCalEl = document.getElementById('job-mini-cal');
+
+  const renderMiniCal = () => {
+    const first = new Date(viewYear, viewMonth, 1);
+    const totalDays = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const startWeekday = (first.getDay() + 6) % 7;
+
+    let daysHtml = '';
+    for (let i = 0; i < startWeekday; i++) daysHtml += `<div></div>`;
+    for (let d = 1; d <= totalDays; d++) {
+      const ds = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isEdge = ds === selStart || ds === selEnd;
+      const inRange = selStart && selEnd && ds > selStart && ds < selEnd;
+      const isToday = ds === today;
+      daysHtml += `<button type="button" class="mini-cal-day ${isEdge ? 'is-edge' : ''} ${inRange ? 'in-range' : ''} ${isToday ? 'is-today' : ''}" data-mini-day="${ds}">${d}</button>`;
+    }
+
+    const dayCount = selStart && selEnd ? getDateRange(selStart, selEnd).length : 0;
+    miniCalEl.innerHTML = `
+      <div class="mini-cal-head">
+        <button type="button" class="btn btn-outline btn-xs" id="mini-cal-prev" aria-label="Mês anterior">${ICON.chevL}</button>
+        <span class="mini-cal-title">${monthNames[viewMonth]} <span class="mono">${viewYear}</span></span>
+        <button type="button" class="btn btn-outline btn-xs" id="mini-cal-next" aria-label="Mês seguinte">${ICON.chevR}</button>
+      </div>
+      <div class="mini-cal-grid">
+        <div class="mini-cal-dow">Seg</div>
+        <div class="mini-cal-dow">Ter</div>
+        <div class="mini-cal-dow">Qua</div>
+        <div class="mini-cal-dow">Qui</div>
+        <div class="mini-cal-dow">Sex</div>
+        <div class="mini-cal-dow">Sáb</div>
+        <div class="mini-cal-dow">Dom</div>
+        ${daysHtml}
+      </div>
+      <div class="mini-cal-summary">
+        <span>${pickingEnd ? 'Clica na data de fim' : 'Clica para escolher início e fim'}</span>
+        <span class="mono">${formatDatePT(selStart)} → ${formatDatePT(selEnd)} (${dayCount}d)</span>
+      </div>
+    `;
+
+    miniCalEl.querySelector('#mini-cal-prev').onclick = () => {
+      viewMonth--;
+      if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+      renderMiniCal();
+    };
+    miniCalEl.querySelector('#mini-cal-next').onclick = () => {
+      viewMonth++;
+      if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+      renderMiniCal();
+    };
+    miniCalEl.querySelectorAll('[data-mini-day]').forEach((btn) => {
+      btn.onclick = () => {
+        const ds = btn.dataset.miniDay;
+        if (!pickingEnd) {
+          selStart = ds;
+          selEnd = ds;
+          pickingEnd = true;
+        } else {
+          if (ds < selStart) {
+            selEnd = selStart;
+            selStart = ds;
+          } else {
+            selEnd = ds;
+          }
+          pickingEnd = false;
+        }
+        startInput.value = selStart;
+        endInput.value = selEnd;
+        renderMiniCal();
+      };
+    });
+  };
+
+  startInput.onchange = () => {
+    selStart = startInput.value;
+    if (selEnd < selStart) {
+      selEnd = selStart;
+      endInput.value = selEnd;
+    }
+    const [y, m] = selStart.split('-').map(Number);
+    if (y && m) { viewYear = y; viewMonth = m - 1; }
+    pickingEnd = false;
+    renderMiniCal();
+  };
+  endInput.onchange = () => {
+    selEnd = endInput.value;
+    if (selEnd < selStart) {
+      selStart = selEnd;
+      startInput.value = selStart;
+    }
+    pickingEnd = false;
+    renderMiniCal();
+  };
+
+  renderMiniCal();
 
   document.getElementById('modal-cancel').onclick = closeModal;
   document.getElementById('btn-add-slot').onclick = () => {
@@ -1960,6 +2085,8 @@ function openCreateJobModal(company) {
       district: fd.get('district'),
       startDate: fd.get('startDate'),
       endDate: fd.get('endDate'),
+      startTime: fd.get('startTime'),
+      endTime: fd.get('endTime'),
       description: fd.get('description'),
       slots
     });

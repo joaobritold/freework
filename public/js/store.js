@@ -66,6 +66,7 @@ function mapProfile(row) {
 }
 
 function mapJob(row) {
+  const slots = Array.isArray(row.slots) ? row.slots : [];
   return {
     id: row.id,
     companyId: row.company_id,
@@ -74,10 +75,12 @@ function mapJob(row) {
     district: row.district || 'Lisboa',
     startDate: row.start_date,
     endDate: row.end_date,
+    startTime: row.start_time || slots[0]?.startTime || '',
+    endTime: row.end_time || slots[0]?.endTime || '',
     dates: Array.isArray(row.dates) ? row.dates : getDateRange(row.start_date, row.end_date),
     description: row.description || '',
     status: row.status || 'open',
-    slots: Array.isArray(row.slots) ? row.slots : [],
+    slots,
     createdAt: row.created_at
   };
 }
@@ -515,7 +518,7 @@ class FreeworkStore {
     return { ok: true };
   }
 
-  async createJob({ companyId, title, location, district, startDate, endDate, description, slots }) {
+  async createJob({ companyId, title, location, district, startDate, endDate, startTime, endTime, description, slots }) {
     const dates = getDateRange(startDate, endDate);
     const formattedSlots = slots.map((s, idx) => ({
       id: `slot_${Date.now()}_${idx}`,
@@ -523,6 +526,8 @@ class FreeworkStore {
       quantity: Number(s.quantity || 1),
       regime: s.regime || 'continuous',
       dates: s.dates && s.dates.length ? s.dates : dates,
+      startTime: startTime || '',
+      endTime: endTime || '',
       suggestedDailyRate: Number(s.suggestedDailyRate || 250)
     }));
 
