@@ -33,11 +33,37 @@ const ICON = {
   moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
   chevL: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
   chevR: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
-  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+  search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`
 };
 
 const savedTheme = localStorage.getItem('freework_theme') || 'dark';
 document.documentElement.setAttribute('data-theme', savedTheme);
+
+function createDefaultJobFilters() {
+  return {
+    query: '',
+    specialty: '',
+    district: '',
+    regime: '',
+    startDate: '',
+    endDate: '',
+    minRating: 0,
+    sortBy: 'date_asc',
+    status: 'open',
+    mySpecsOnly: false,
+    availableOnly: false
+  };
+}
+
+function createDefaultCompanyJobFilters() {
+  return {
+    query: '',
+    specialty: '',
+    regime: '',
+    slotState: 'all'
+  };
+}
 
 const ui = {
   tab: 'dashboard',
@@ -52,8 +78,18 @@ const ui = {
     favoritesOnly: false,
     startDate: new Date().toISOString().slice(0, 10),
     endDate: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10)
-  }
+  },
+  jobFilters: createDefaultJobFilters(),
+  companyJobFilters: createDefaultCompanyJobFilters()
 };
+
+function normText(str) {
+  return String(str ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -152,6 +188,12 @@ function render() {
   const activeNav = navItems.find((n) => n.id === ui.tab);
 
   const appEl = document.getElementById('app');
+  const activeEl = document.activeElement;
+  const focusState =
+    activeEl && activeEl.id && activeEl.dataset?.keepFocus === 'true'
+      ? { id: activeEl.id, start: activeEl.selectionStart, end: activeEl.selectionEnd }
+      : null;
+
   appEl.innerHTML = `
     <aside class="rail">
       <div class="rail-brand">
@@ -255,6 +297,18 @@ function render() {
 
   bindGlobalEvents(user);
   bindTabEvents(user);
+
+  if (focusState) {
+    const nextEl = document.getElementById(focusState.id);
+    if (nextEl) {
+      nextEl.focus({ preventScroll: true });
+      if (typeof focusState.start === 'number') {
+        try {
+          nextEl.setSelectionRange(focusState.start, focusState.end);
+        } catch (_) {}
+      }
+    }
+  }
 }
 
 function renderTabContent(user) {
@@ -545,6 +599,38 @@ function renderJobsView(user) {
 
   if (user.role === 'company') {
     const myJobs = jobs.filter((j) => j.companyId === user.id);
+    const cf = ui.companyJobFilters;
+    const cfQuery = normText(cf.query);
+    const hasCompanyFilters = Boolean(cfQuery || cf.specialty || cf.regime || cf.slotState !== 'all');
+
+    const filteredMyJobs = myJobs
+      .map((job) => {
+        const jobBookings = store.state.bookings.filter((b) => b.jobId === job.id);
+        const matchesJobText =
+          !cfQuery ||
+          normText(job.title).includes(cfQuery) ||
+          normText(job.location).includes(cfQuery) ||
+          normText(job.district).includes(cfQuery) ||
+          normText(job.description).includes(cfQuery);
+
+        const matchingSlots = job.slots.filter((s) => {
+          if (cf.specialty && s.role !== cf.specialty) return false;
+          if (cf.regime && s.regime !== cf.regime) return false;
+          if (!matchesJobText && !normText(s.role).includes(cfQuery)) return false;
+
+          const closed = jobBookings.filter(
+            (b) => b.slotId === s.id && (b.status === 'confirmed' || b.status === 'completed_event')
+          ).length;
+          if (cf.slotState === 'open_slots' && (job.status !== 'open' || closed >= s.quantity)) return false;
+          if (cf.slotState === 'filled_slots' && closed < s.quantity) return false;
+          if (cf.slotState === 'completed' && job.status !== 'completed') return false;
+          return true;
+        });
+
+        return { job, jobBookings, matchingSlots };
+      })
+      .filter((entry) => entry.matchingSlots.length > 0);
+
     const techs = store.state.users.filter((u) => u.role === 'technician' && !u.suspended);
     const f = ui.searchFilters;
     const searchDates = getDateRange(f.startDate, f.endDate);
@@ -565,14 +651,60 @@ function renderJobsView(user) {
             <div class="panel-title">Produções & Escalas Multi-dia</div>
             <div class="panel-desc">Cada função especifica se requer o mesmo técnico todos os dias ou se aceita rotação diária</div>
           </div>
-          <button class="btn btn-solid btn-xs" id="btn-create-job-main">${ICON.plus} Criar Trabalho</button>
+          <div style="display:flex;align-items:center;gap:8px">
+            ${myJobs.length > 0 ? `<span class="count-pill">${filteredMyJobs.reduce((s, e) => s + e.matchingSlots.length, 0)} vaga(s)</span>` : ''}
+            <button class="btn btn-solid btn-xs" id="btn-create-job-main">${ICON.plus} Criar Trabalho</button>
+          </div>
         </div>
+        ${
+          myJobs.length > 0
+            ? `<div class="filter-bar">
+                <div class="field" style="margin:0;flex:1 1 180px;min-width:160px">
+                  <label>Pesquisar produção / vaga</label>
+                  <input type="text" class="control" id="cflt-query" data-keep-focus="true" placeholder="Evento, local ou função..." value="${esc(cf.query)}" />
+                </div>
+                <div class="field" style="margin:0;min-width:165px">
+                  <label>Função</label>
+                  <select class="control" id="cflt-spec">
+                    <option value="">Todas as funções</option>
+                    ${SPECIALTIES.map((sp) => `<option value="${sp}" ${cf.specialty === sp ? 'selected' : ''}>${sp}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field" style="margin:0;min-width:145px">
+                  <label>Regime</label>
+                  <select class="control" id="cflt-regime">
+                    <option value="" ${cf.regime === '' ? 'selected' : ''}>Todos os regimes</option>
+                    <option value="continuous" ${cf.regime === 'continuous' ? 'selected' : ''}>Bloco contínuo</option>
+                    <option value="flexible" ${cf.regime === 'flexible' ? 'selected' : ''}>Dias flexíveis</option>
+                  </select>
+                </div>
+                <div class="field" style="margin:0;min-width:160px">
+                  <label>Estado das vagas</label>
+                  <select class="control" id="cflt-state">
+                    <option value="all" ${cf.slotState === 'all' ? 'selected' : ''}>Todas</option>
+                    <option value="open_slots" ${cf.slotState === 'open_slots' ? 'selected' : ''}>Por preencher</option>
+                    <option value="filled_slots" ${cf.slotState === 'filled_slots' ? 'selected' : ''}>Preenchidas</option>
+                    <option value="completed" ${cf.slotState === 'completed' ? 'selected' : ''}>Concluídas</option>
+                  </select>
+                </div>
+                ${
+                  hasCompanyFilters
+                    ? `<button type="button" class="btn btn-outline" id="cflt-reset" style="height:34px">Limpar</button>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
         ${
           myJobs.length === 0
             ? `<div class="panel-body" style="color:var(--ink-muted)">Nenhum trabalho criado.</div>`
-            : myJobs
-                .map((job) => {
-                  const jobBookings = store.state.bookings.filter((b) => b.jobId === job.id);
+            : filteredMyJobs.length === 0
+            ? `<div class="empty-filter-state">
+                <span>Nenhuma vaga ou produção corresponde aos filtros selecionados.</span>
+                <button type="button" class="btn btn-outline btn-xs" id="cflt-reset-empty">Limpar filtros</button>
+              </div>`
+            : filteredMyJobs
+                .map(({ job, jobBookings, matchingSlots }) => {
                   return `
                     <div class="job-block">
                       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">
@@ -584,7 +716,7 @@ function renderJobsView(user) {
                       </div>
                       ${job.description ? `<p style="font-size:12.5px;color:var(--ink-secondary);margin-top:4px">${esc(job.description)}</p>` : ''}
                       <div class="slot-table">
-                        ${job.slots
+                        ${matchingSlots
                           .map((s) => {
                             const closed = jobBookings.filter((b) => b.slotId === s.id && (b.status === 'confirmed' || b.status === 'completed_event')).length;
                             return `
@@ -705,65 +837,280 @@ function renderJobsView(user) {
   }
 
   // Técnico / Admin: Vagas Abertas
-  const openJobs = jobs.filter((j) => j.status === 'open');
+  const jf = ui.jobFilters;
+  const qNorm = normText(jf.query);
+  const effectiveStatus = user.role === 'admin' ? jf.status : 'open';
+  const hasActiveJobFilters = Boolean(
+    qNorm ||
+      jf.specialty ||
+      jf.district ||
+      jf.regime ||
+      jf.startDate ||
+      jf.endDate ||
+      jf.minRating > 0 ||
+      jf.sortBy !== 'date_asc' ||
+      (user.role === 'admin' && jf.status !== 'open') ||
+      (user.role === 'technician' && (jf.mySpecsOnly || jf.availableOnly))
+  );
+
+  const candidateJobs = jobs.filter((j) => (effectiveStatus === 'all' ? true : j.status === effectiveStatus));
+
+  const filteredJobEntries = candidateJobs
+    .map((job) => {
+      const comp = store.getUserById(job.companyId);
+      const compRating = store.getUserRatingStats(job.companyId);
+
+      if (jf.district && job.district !== jf.district) return null;
+      if (jf.minRating > 0 && (compRating.average === null || compRating.average < jf.minRating)) return null;
+
+      const matchesHeaderText =
+        !qNorm ||
+        normText(job.title).includes(qNorm) ||
+        normText(comp?.name).includes(qNorm) ||
+        normText(job.location).includes(qNorm) ||
+        normText(job.district).includes(qNorm) ||
+        normText(job.description).includes(qNorm);
+
+      const jobBookings = store.state.bookings.filter((b) => b.jobId === job.id);
+
+      const matchingSlots = job.slots
+        .map((s) => {
+          const avail =
+            user.role === 'technician'
+              ? store.isTechnicianAvailableForDates(user.id, s.dates)
+              : { allFree: true, freeDates: s.dates };
+          const closedCount = jobBookings.filter(
+            (b) => b.slotId === s.id && (b.status === 'confirmed' || b.status === 'completed_event')
+          ).length;
+          const openSpots = Math.max(0, (s.quantity || 1) - closedCount);
+          return { slot: s, avail, openSpots };
+        })
+        .filter(({ slot: s, avail, openSpots }) => {
+          if (jf.specialty && s.role !== jf.specialty) return false;
+          if (jf.regime && s.regime !== jf.regime) return false;
+          if (!matchesHeaderText && !normText(s.role).includes(qNorm)) return false;
+
+          if (jf.startDate || jf.endDate) {
+            if (s.regime === 'continuous') {
+              if (jf.startDate && s.dates[0] < jf.startDate) return false;
+              if (jf.endDate && s.dates[s.dates.length - 1] > jf.endDate) return false;
+            } else {
+              const hasDateInWindow = s.dates.some(
+                (dt) => (!jf.startDate || dt >= jf.startDate) && (!jf.endDate || dt <= jf.endDate)
+              );
+              if (!hasDateInWindow) return false;
+            }
+          }
+
+          if (user.role === 'technician') {
+            if (jf.mySpecsOnly && !(user.specialties || []).includes(s.role)) return false;
+            if (jf.availableOnly) {
+              const canWork = s.regime === 'continuous' ? avail.allFree : avail.freeDates.length > 0;
+              if (!canWork || openSpots <= 0) return false;
+            }
+          }
+
+          return true;
+        });
+
+      if (matchingSlots.length === 0) return null;
+      return { job, comp, compRating, matchingSlots };
+    })
+    .filter(Boolean)
+    .sort((a, b) => {
+      if (jf.sortBy === 'days_desc') {
+        return b.job.dates.length - a.job.dates.length || a.job.startDate.localeCompare(b.job.startDate);
+      }
+      if (jf.sortBy === 'rating_desc') {
+        const ra = a.compRating.average ?? -1;
+        const rb = b.compRating.average ?? -1;
+        return rb - ra || a.job.startDate.localeCompare(b.job.startDate);
+      }
+      return a.job.startDate.localeCompare(b.job.startDate);
+    });
+
+  const totalMatchingSlots = filteredJobEntries.reduce((sum, entry) => sum + entry.matchingSlots.length, 0);
+
   return `
     <section class="panel">
       <div class="panel-head">
         <div>
-          <div class="panel-title">Vagas Abertas em Produções</div>
-          <div class="panel-desc">Ao entrares nas datas da empresa, envias tu o valor bruto inicial da proposta</div>
+          <div class="panel-title">${user.role === 'admin' ? 'Escalas & Vagas na Rede' : 'Vagas Abertas em Produções'}</div>
+          <div class="panel-desc">${
+            user.role === 'admin'
+              ? 'Filtra produções, funções, distritos e regimes em toda a plataforma'
+              : 'Ao entrares nas datas da empresa, envias tu o valor bruto inicial da proposta'
+          }</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="count-pill">${totalMatchingSlots} vaga(s) · ${filteredJobEntries.length} produção(ões)</span>
         </div>
       </div>
-      ${openJobs
-        .map((job) => {
-          const comp = store.getUserById(job.companyId);
-          const compRating = store.getUserRatingStats(job.companyId);
-          return `
-            <div class="job-block">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-                <div>
-                  <span style="font-weight:600;font-size:14px">${esc(job.title)}</span>
-                  <span style="color:var(--ink-secondary);font-size:12.5px;margin-left:8px">${esc(comp?.name)}</span>
-                  <span style="margin-left:6px">${renderScore(compRating.average, compRating.count)}</span>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px">
-                  <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${esc(job.location)} · ${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)</span>
-                  <button class="btn btn-outline btn-xs" data-view-profile="${job.companyId}">Ficha Empresa</button>
-                </div>
-              </div>
-              <p style="font-size:12.5px;color:var(--ink-secondary);margin-top:6px">${esc(job.description)}</p>
 
-              <div class="slot-table">
-                ${job.slots
-                  .map((s) => {
-                    const avail =
-                      user.role === 'technician'
-                        ? store.isTechnicianAvailableForDates(user.id, s.dates)
-                        : { allFree: true, freeDates: s.dates };
-                    const blockedContinuous = s.regime === 'continuous' && !avail.allFree;
-                    return `
-                      <div class="slot-line">
-                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                          <strong style="font-size:13px">${esc(s.role)}</strong>
-                          <span class="tech-tag ${s.regime}">${s.regime === 'continuous' ? 'Bloco contínuo · exige todos os dias' : 'Dias flexíveis · aceita dias parciais'}</span>
-                          <span class="mono" style="font-size:11.5px;color:${avail.allFree ? 'var(--st-free)' : 'var(--st-option)'}">
-                            Agenda: ${avail.allFree ? 'Livre' : `${avail.freeDates.length}/${s.dates.length} dias livres`}
-                          </span>
-                        </div>
-                        ${
-                          user.role === 'technician'
-                            ? `<button class="btn btn-solid btn-xs" data-apply-slot="${job.id}|${s.id}" ${
-                                blockedContinuous ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''
-                              }>Entrar nas datas & propor valor</button>`
-                            : ''
-                        }
-                      </div>`;
-                  })
-                  .join('')}
-              </div>
-            </div>`;
-        })
-        .join('')}
+      <div class="filter-bar">
+        <div class="field" style="margin:0;flex:1 1 200px;min-width:175px">
+          <label>Pesquisa</label>
+          <input
+            type="text"
+            class="control"
+            id="jflt-query"
+            data-keep-focus="true"
+            placeholder="Evento, empresa, recinto ou função..."
+            value="${esc(jf.query)}"
+          />
+        </div>
+
+        <div class="field" style="margin:0;min-width:165px">
+          <label>Função / Especialidade</label>
+          <select class="control" id="jflt-spec">
+            <option value="">Todas as funções</option>
+            ${SPECIALTIES.map((sp) => `<option value="${sp}" ${jf.specialty === sp ? 'selected' : ''}>${sp}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="field" style="margin:0;min-width:125px">
+          <label>Distrito</label>
+          <select class="control" id="jflt-dist">
+            <option value="">Todos</option>
+            ${DISTRICTS.map((di) => `<option value="${di}" ${jf.district === di ? 'selected' : ''}>${di}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="field" style="margin:0;min-width:142px">
+          <label>Regime</label>
+          <select class="control" id="jflt-regime">
+            <option value="" ${jf.regime === '' ? 'selected' : ''}>Todos os regimes</option>
+            <option value="continuous" ${jf.regime === 'continuous' ? 'selected' : ''}>Bloco contínuo</option>
+            <option value="flexible" ${jf.regime === 'flexible' ? 'selected' : ''}>Dias flexíveis</option>
+          </select>
+        </div>
+
+        <div class="field" style="margin:0">
+          <label>De</label>
+          <input type="date" class="control mono" id="jflt-start" value="${jf.startDate}" />
+        </div>
+
+        <div class="field" style="margin:0">
+          <label>Até</label>
+          <input type="date" class="control mono" id="jflt-end" value="${jf.endDate}" />
+        </div>
+
+        <div class="field" style="margin:0;width:105px">
+          <label>Aval. Emp.</label>
+          <select class="control mono" id="jflt-rating">
+            <option value="0" ${jf.minRating == 0 ? 'selected' : ''}>Todas</option>
+            <option value="3" ${jf.minRating == 3 ? 'selected' : ''}>3.0+</option>
+            <option value="4" ${jf.minRating == 4 ? 'selected' : ''}>4.0+</option>
+            <option value="4.5" ${jf.minRating == 4.5 ? 'selected' : ''}>4.5+</option>
+          </select>
+        </div>
+
+        ${
+          user.role === 'admin'
+            ? `<div class="field" style="margin:0;min-width:125px">
+                <label>Estado</label>
+                <select class="control" id="jflt-status">
+                  <option value="open" ${jf.status === 'open' ? 'selected' : ''}>Em aberto</option>
+                  <option value="completed" ${jf.status === 'completed' ? 'selected' : ''}>Concluídas</option>
+                  <option value="all" ${jf.status === 'all' ? 'selected' : ''}>Todas</option>
+                </select>
+              </div>`
+            : ''
+        }
+
+        <div class="field" style="margin:0;min-width:148px">
+          <label>Ordenar</label>
+          <select class="control" id="jflt-sort">
+            <option value="date_asc" ${jf.sortBy === 'date_asc' ? 'selected' : ''}>Data mais próxima</option>
+            <option value="days_desc" ${jf.sortBy === 'days_desc' ? 'selected' : ''}>Maior duração</option>
+            <option value="rating_desc" ${jf.sortBy === 'rating_desc' ? 'selected' : ''}>Melhor avaliação</option>
+          </select>
+        </div>
+
+        ${
+          user.role === 'technician'
+            ? `<div class="filter-checks">
+                <label class="filter-check">
+                  <input type="checkbox" id="jflt-myspecs" ${jf.mySpecsOnly ? 'checked' : ''} />
+                  <span>Minhas valências</span>
+                </label>
+                <label class="filter-check">
+                  <input type="checkbox" id="jflt-avail" ${jf.availableOnly ? 'checked' : ''} />
+                  <span>Compatível c/ agenda</span>
+                </label>
+              </div>`
+            : ''
+        }
+
+        ${
+          hasActiveJobFilters
+            ? `<button type="button" class="btn btn-outline" id="jflt-reset" style="height:34px">Limpar filtros</button>`
+            : ''
+        }
+      </div>
+
+      ${
+        filteredJobEntries.length === 0
+          ? `<div class="empty-filter-state">
+              <span>Nenhuma vaga corresponde aos critérios de pesquisa selecionados.</span>
+              ${
+                hasActiveJobFilters
+                  ? `<button type="button" class="btn btn-outline btn-xs" id="jflt-reset-empty">Limpar filtros</button>`
+                  : ''
+              }
+            </div>`
+          : filteredJobEntries
+              .map(({ job, comp, compRating, matchingSlots }) => {
+                return `
+                  <div class="job-block">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                      <div>
+                        <span style="font-weight:600;font-size:14px">${esc(job.title)}</span>
+                        <span style="color:var(--ink-secondary);font-size:12.5px;margin-left:8px">${esc(comp?.name)}</span>
+                        <span style="margin-left:6px">${renderScore(compRating.average, compRating.count)}</span>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                        <span class="tech-tag">${esc(job.district)}</span>
+                        <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${esc(job.location)} · ${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)</span>
+                        <button class="btn btn-outline btn-xs" data-view-profile="${job.companyId}">Ficha Empresa</button>
+                      </div>
+                    </div>
+                    ${job.description ? `<p style="font-size:12.5px;color:var(--ink-secondary);margin-top:6px">${esc(job.description)}</p>` : ''}
+
+                    <div class="slot-table">
+                      ${matchingSlots
+                        .map(({ slot: s, avail, openSpots }) => {
+                          const blockedContinuous = s.regime === 'continuous' && !avail.allFree;
+                          const noSpots = openSpots <= 0;
+                          return `
+                            <div class="slot-line">
+                              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                                <strong style="font-size:13px">${esc(s.role)}</strong>
+                                <span class="tech-tag ${s.regime}">${s.regime === 'continuous' ? 'Bloco contínuo · exige todos os dias' : 'Dias flexíveis · aceita dias parciais'}</span>
+                                ${s.quantity > 1 ? `<span class="mono" style="font-size:11.5px;color:var(--ink-muted)">${openSpots}/${s.quantity} vagas</span>` : ''}
+                                ${
+                                  user.role === 'technician'
+                                    ? `<span class="mono" style="font-size:11.5px;color:${avail.allFree ? 'var(--st-free)' : 'var(--st-option)'}">
+                                        Agenda: ${avail.allFree ? 'Livre' : `${avail.freeDates.length}/${s.dates.length} dias livres`}
+                                      </span>`
+                                    : ''
+                                }
+                              </div>
+                              ${
+                                user.role === 'technician'
+                                  ? `<button class="btn btn-solid btn-xs" data-apply-slot="${job.id}|${s.id}" ${
+                                      blockedContinuous || noSpots ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''
+                                    }>${noSpots ? 'Vaga preenchida' : 'Entrar nas datas & propor valor'}</button>`
+                                  : ''
+                              }
+                            </div>`;
+                        })
+                        .join('')}
+                    </div>
+                  </div>`;
+              })
+              .join('')
+      }
     </section>
   `;
 }
@@ -1986,6 +2333,51 @@ function bindTabEvents(user) {
     document.getElementById('flt-rating').onchange = (e) => { ui.searchFilters.minRating = Number(e.target.value); render(); };
     document.getElementById('flt-fav').onchange = (e) => { ui.searchFilters.favoritesOnly = e.target.checked; render(); };
   }
+
+  const cfltQuery = document.getElementById('cflt-query');
+  if (cfltQuery) {
+    cfltQuery.oninput = (e) => { ui.companyJobFilters.query = e.target.value; render(); };
+    document.getElementById('cflt-spec').onchange = (e) => { ui.companyJobFilters.specialty = e.target.value; render(); };
+    document.getElementById('cflt-regime').onchange = (e) => { ui.companyJobFilters.regime = e.target.value; render(); };
+    document.getElementById('cflt-state').onchange = (e) => { ui.companyJobFilters.slotState = e.target.value; render(); };
+  }
+  const resetCompanyFilters = () => {
+    ui.companyJobFilters = createDefaultCompanyJobFilters();
+    render();
+  };
+  const cfltReset = document.getElementById('cflt-reset');
+  const cfltResetEmpty = document.getElementById('cflt-reset-empty');
+  if (cfltReset) cfltReset.onclick = resetCompanyFilters;
+  if (cfltResetEmpty) cfltResetEmpty.onclick = resetCompanyFilters;
+
+  const jfltQuery = document.getElementById('jflt-query');
+  if (jfltQuery) {
+    jfltQuery.oninput = (e) => { ui.jobFilters.query = e.target.value; render(); };
+    document.getElementById('jflt-spec').onchange = (e) => { ui.jobFilters.specialty = e.target.value; render(); };
+    document.getElementById('jflt-dist').onchange = (e) => { ui.jobFilters.district = e.target.value; render(); };
+    document.getElementById('jflt-regime').onchange = (e) => { ui.jobFilters.regime = e.target.value; render(); };
+    document.getElementById('jflt-start').onchange = (e) => { ui.jobFilters.startDate = e.target.value; render(); };
+    document.getElementById('jflt-end').onchange = (e) => { ui.jobFilters.endDate = e.target.value; render(); };
+    document.getElementById('jflt-rating').onchange = (e) => { ui.jobFilters.minRating = Number(e.target.value); render(); };
+    document.getElementById('jflt-sort').onchange = (e) => { ui.jobFilters.sortBy = e.target.value; render(); };
+
+    const jfltStatus = document.getElementById('jflt-status');
+    if (jfltStatus) jfltStatus.onchange = (e) => { ui.jobFilters.status = e.target.value; render(); };
+
+    const jfltMySpecs = document.getElementById('jflt-myspecs');
+    if (jfltMySpecs) jfltMySpecs.onchange = (e) => { ui.jobFilters.mySpecsOnly = e.target.checked; render(); };
+
+    const jfltAvail = document.getElementById('jflt-avail');
+    if (jfltAvail) jfltAvail.onchange = (e) => { ui.jobFilters.availableOnly = e.target.checked; render(); };
+  }
+  const resetJobFilters = () => {
+    ui.jobFilters = createDefaultJobFilters();
+    render();
+  };
+  const jfltReset = document.getElementById('jflt-reset');
+  const jfltResetEmpty = document.getElementById('jflt-reset-empty');
+  if (jfltReset) jfltReset.onclick = resetJobFilters;
+  if (jfltResetEmpty) jfltResetEmpty.onclick = resetJobFilters;
 
   document.querySelectorAll('[data-toggle-fav]').forEach((btn) => {
     btn.onclick = () => {
