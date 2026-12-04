@@ -218,6 +218,11 @@ function renderAuthScreen() {
             </p>
           </div>
 
+          <div class="beta-banner">
+            <span class="beta-dot" aria-hidden="true"></span>
+            <span><strong>Versão Beta</strong> · Acesso gratuito durante a fase de lançamento</span>
+          </div>
+
           ${
             !isReset
               ? `<div class="auth-tabs">
@@ -461,6 +466,10 @@ function render() {
       </nav>
 
       <div class="rail-bottom">
+        <div class="beta-pill" title="Versão Beta gratuita durante a fase de lançamento">
+          <span class="beta-dot" aria-hidden="true"></span>
+          <span>BETA · Acesso gratuito</span>
+        </div>
         <div class="switcher-label">Conta autenticada</div>
         <div class="session-card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
