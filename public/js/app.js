@@ -1013,6 +1013,7 @@ function renderJobsView(user) {
                         <div>
                           <span style="font-weight:600;font-size:14px">${esc(job.title)}</span>
                           <span style="color:var(--ink-muted);font-size:12px;margin-left:8px">${esc(job.location)}</span>
+                          ${jobBookings.some((b) => b.status === 'completed_event') ? `<span class="status-tag" style="margin-left:8px"><span class="dot dot-free"></span>Evento concluído</span>` : ''}
                         </div>
                         <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)${job.startTime && job.endTime ? ` · ${job.startTime}–${job.endTime}` : ''}</span>
                       </div>
@@ -1158,7 +1159,11 @@ function renderJobsView(user) {
       (user.role === 'technician' && (jf.mySpecsOnly || jf.availableOnly))
   );
 
-  const candidateJobs = jobs.filter((j) => (effectiveStatus === 'all' ? true : j.status === effectiveStatus));
+  const candidateJobs = jobs.filter((j) => {
+    const isCompleted = store.state.bookings.some((b) => b.jobId === j.id && b.status === 'completed_event');
+    if (effectiveStatus === 'open' && isCompleted) return false;
+    return effectiveStatus === 'all' ? true : j.status === effectiveStatus;
+  });
 
   const filteredJobEntries = candidateJobs
     .map((job) => {
@@ -1475,6 +1480,14 @@ function renderChatView(user) {
                 ${esc(other?.name)} · <span class="mono">${active.dates.map(formatDatePT).join(', ')}</span> ·
                 <span class="tech-tag ${active.regime}">${active.regime === 'continuous' ? 'Bloco contínuo' : 'Dias flexíveis'}</span>
               </div>
+              ${
+                other?.phone || other?.email
+                  ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:3px;display:flex;gap:10px;flex-wrap:wrap">
+                      ${other?.phone ? `<a href="tel:${esc(other.phone)}" style="color:var(--ink-secondary);text-decoration:underline" class="mono">Tel: ${esc(other.phone)}</a>` : ''}
+                      ${other?.email ? `<a href="mailto:${esc(other.email)}" style="color:var(--ink-secondary);text-decoration:underline" class="mono">${esc(other.email)}</a>` : ''}
+                    </div>`
+                  : ''
+              }
             </div>
 
             <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -1589,6 +1602,7 @@ function renderChatView(user) {
           </div>
 
           <form class="neg-composer" id="chat-send-form">
+            <button type="button" class="btn btn-outline btn-xs" id="btn-ask-job-desc" title="Pedir descritivo do trabalho">Pedir Descritivo</button>
             <input class="control" style="flex:1" id="chat-input" placeholder="Escrever nota técnica, horários ou condições..." />
             <button class="btn btn-solid" type="submit">Enviar</button>
           </form>
@@ -2164,7 +2178,7 @@ function openCreateJobModal(company, initialDate = null) {
       role: row.querySelector('[data-f="role"]').value,
       quantity: Number(row.querySelector('[data-f="qty"]').value || 1),
       regime: row.querySelector('[data-f="regime"]').value,
-      suggestedDailyRate: Number(row.querySelector('[data-f="rate"]').value || 250)
+      suggestedDailyRate: Number(row.querySelector('[data-f="rate"]').value || 150)
     }));
 
     const res = await store.createJob({
@@ -2197,7 +2211,7 @@ function renderSlotInputRow() {
         <option value="continuous">Bloco contínuo (mesmo técnico)</option>
         <option value="flexible">Dias flexíveis (pode rodar)</option>
       </select>
-      <input class="control mono" type="number" min="0" value="250" data-f="rate" placeholder="€/dia" />
+      <input class="control mono" type="number" min="0" value="150" data-f="rate" placeholder="€/dia" />
     </div>`;
 }
 
@@ -2263,7 +2277,7 @@ function openProposalModal({ mode, jobId, slotId, technicianId, companyId, booki
       <div class="field-grid">
         <div class="field">
           <label>Cachet Diário Bruto (€)</label>
-          <input class="control mono" type="number" min="0" step="5" name="dailyRate" value="${slot?.suggestedDailyRate || 250}" required />
+          <input class="control mono" type="number" min="0" step="5" name="dailyRate" value="${slot?.suggestedDailyRate || 150}" required />
         </div>
         <div class="field">
           <label>Valor de Extras (€ opcional)</label>
@@ -2896,6 +2910,18 @@ function bindTabEvents(user) {
       if (!txt) return;
       inp.value = '';
       await store.sendChatMessage(ui.selectedBookingId, user.id, txt);
+    };
+  }
+
+  const btnAskDesc = document.getElementById('btn-ask-job-desc');
+  if (btnAskDesc) {
+    btnAskDesc.onclick = async () => {
+      await store.sendChatMessage(
+        ui.selectedBookingId,
+        user.id,
+        'Olá! Pode enviar o descritivo detalhado do trabalho (horários, local exato, equipamento e condições)?'
+      );
+      showToast('Pedido de descritivo enviado.');
     };
   }
 

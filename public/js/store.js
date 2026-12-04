@@ -556,7 +556,7 @@ class FreeworkStore {
       dates: s.dates && s.dates.length ? s.dates : dates,
       startTime: startTime || '',
       endTime: endTime || '',
-      suggestedDailyRate: Number(s.suggestedDailyRate || 250)
+      suggestedDailyRate: Number(s.suggestedDailyRate || 150)
     }));
 
     const { data, error } = await supabase
@@ -612,6 +612,7 @@ class FreeworkStore {
         totalGross,
         note: proposal.note || '',
         status: 'pending',
+        acceptedBy: [senderId],
         createdAt: new Date().toISOString()
       }
     ];
@@ -707,6 +708,7 @@ class FreeworkStore {
       totalGross,
       note: note || '',
       status: 'pending',
+      acceptedBy: [senderId],
       createdAt: new Date().toISOString()
     });
 
