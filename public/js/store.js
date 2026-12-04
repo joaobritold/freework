@@ -876,19 +876,18 @@ class FreeworkStore {
     return { ok: true, score };
   }
 
-  async addManualCalendarEvent({ userId, startDate, endDate, status, title, externalCompanyName, grossAmount, notes }) {
+  async addManualCalendarEvent({ userId, startDate, endDate, status = 'unavailable', title, notes }) {
     const dates = getDateRange(startDate, endDate || startDate);
     if (dates.length === 0) return { ok: false };
-    const perDay = grossAmount ? Number((Number(grossAmount) / dates.length).toFixed(2)) : 0;
 
     const rows = dates.map((dt) => ({
       user_id: userId,
       event_date: dt,
-      status,
-      title: title || (status === 'external_work' ? 'Trabalho Externo' : 'Indisponível'),
-      external_company_name: externalCompanyName || '',
-      gross_amount: perDay,
-      is_external: status === 'external_work',
+      status: status || 'unavailable',
+      title: title || 'Indisponível',
+      external_company_name: '',
+      gross_amount: 0,
+      is_external: false,
       notes: notes || ''
     }));
 

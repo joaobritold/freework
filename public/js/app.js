@@ -511,7 +511,7 @@ function render() {
           }
           ${
             user.role === 'technician'
-              ? `<button class="btn btn-solid btn-xs" id="btn-top-ext-work">${ICON.plus} Registo Externo</button>`
+              ? `<button class="btn btn-outline btn-xs" id="btn-top-block-date">${ICON.plus} Bloquear Data</button>`
               : ''
           }
           <button class="btn btn-outline btn-xs mobile-only" id="btn-sign-out-top" title="Terminar sessão">
@@ -594,8 +594,6 @@ function renderDashboard(user) {
 
   const confirmedSum = confirmed.reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
   const completedSum = completed.reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
-  const extEvents = store.state.calendarEvents.filter((e) => e.userId === user.id && e.status === 'external_work');
-  const extSum = extEvents.reduce((s, e) => s + Number(e.grossAmount || 0), 0);
   const ratingStats = store.getUserRatingStats(user.id);
 
   return `
@@ -612,8 +610,8 @@ function renderDashboard(user) {
       </div>
       <div class="metric-cell">
         <span class="metric-kicker"><span class="dot dot-free"></span>Evento concluído</span>
-        <span class="metric-val">${formatCurrency(completedSum + (user.role === 'technician' ? extSum : 0))}</span>
-        <span class="metric-sub">${completed.length} app${user.role === 'technician' ? ` · ${extEvents.length} externo(s)` : ''}</span>
+        <span class="metric-val">${formatCurrency(completedSum)}</span>
+        <span class="metric-sub">${completed.length} evento(s) concluído(s)</span>
       </div>
       <div class="metric-cell">
         <span class="metric-kicker">Média anónima (0–5)</span>
@@ -776,7 +774,7 @@ function renderCalendarView(user) {
           <span><i class="dot dot-free"></i>Livre</span>
           <span><i class="dot dot-option"></i>Em opção</span>
           <span><i class="dot dot-confirmed"></i>Confirmado</span>
-          <span><i class="dot dot-external"></i>Externo / Bloqueado</span>
+          <span><i class="dot dot-external"></i>Bloqueado / Indisponível</span>
         </div>
       </div>
 
@@ -1566,26 +1564,16 @@ function renderReportsView(user) {
   const myBookings = store.state.bookings.filter(
     (b) => (b.technicianId === user.id || b.companyId === user.id) && (b.status === 'confirmed' || b.status === 'completed_event')
   );
-  const extWork =
-    user.role === 'technician'
-      ? store.state.calendarEvents.filter((e) => e.userId === user.id && e.status === 'external_work')
-      : [];
-
   const confirmedTotal = myBookings.filter((b) => b.status === 'confirmed').reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
   const completedTotal = myBookings.filter((b) => b.status === 'completed_event').reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
-  const extTotal = extWork.reduce((s, e) => s + Number(e.grossAmount || 0), 0);
-  const totalDays = myBookings.reduce((s, b) => s + b.dates.length, 0) + extWork.length;
-  const grandTotal = confirmedTotal + completedTotal + extTotal;
+  const totalDays = myBookings.reduce((s, b) => s + b.dates.length, 0);
+  const grandTotal = confirmedTotal + completedTotal;
   const avgPerDay = totalDays > 0 ? grandTotal / totalDays : 0;
 
   const breakdown = {};
   for (const b of myBookings) {
     const key = user.role === 'company' ? b.role : store.getUserById(b.companyId)?.name || 'Empresa';
     breakdown[key] = (breakdown[key] || 0) + Number(b.agreedGrossAmount || 0);
-  }
-  for (const e of extWork) {
-    const key = e.externalCompanyName || 'Trabalhos Externos';
-    breakdown[key] = (breakdown[key] || 0) + Number(e.grossAmount || 0);
   }
   const maxBar = Math.max(1, ...Object.values(breakdown));
 
@@ -1598,7 +1586,7 @@ function renderReportsView(user) {
       </div>
       <div class="metric-cell">
         <span class="metric-kicker">Evento Concluído</span>
-        <span class="metric-val">${formatCurrency(completedTotal + extTotal)}</span>
+        <span class="metric-val">${formatCurrency(completedTotal)}</span>
         <span class="metric-sub">Controlo interno fechado</span>
       </div>
       <div class="metric-cell">
@@ -1673,18 +1661,6 @@ function renderReportsView(user) {
                   <td class="num-col" style="font-weight:600">${formatCurrency(b.agreedGrossAmount)}</td>
                 </tr>`;
               })
-              .join('')}
-            ${extWork
-              .map(
-                (e) => `<tr>
-                  <td style="font-weight:600">${esc(e.title)}</td>
-                  <td>${esc(e.externalCompanyName || 'Fora da plataforma')}</td>
-                  <td>Registo externo</td>
-                  <td class="mono" style="font-size:12px">${formatDatePT(e.date)} · 1d</td>
-                  <td><span class="status-tag"><span class="dot dot-external"></span>Externo</span></td>
-                  <td class="num-col" style="font-weight:600">${formatCurrency(e.grossAmount)}</td>
-                </tr>`
-              )
               .join('')}
           </tbody>
         </table>
@@ -2261,34 +2237,17 @@ function openCalendarDayModal(user, dateStr) {
     <form id="form-cal-day" style="border-top:1px solid var(--border);padding-top:12px">
       <div class="field-grid">
         <div class="field">
-          <label>Tipo de Registo</label>
-          <select class="control" name="status">
-            <option value="external_work">Trabalho Externo (fora da app)</option>
-            <option value="unavailable">Indisponível / Pessoal</option>
-          </select>
+          <label>Descrição (Bloqueio / Indisponibilidade)</label>
+          <input class="control" name="title" placeholder="Ex.: Folga ou Indisponível" required />
         </div>
         <div class="field">
           <label>Data Final</label>
           <input class="control mono" type="date" name="endDate" value="${dateStr}" />
         </div>
       </div>
-      <div class="field">
-        <label>Descrição</label>
-        <input class="control" name="title" placeholder="Ex.: Operação Externa ou Folga" required />
-      </div>
-      <div class="field-grid">
-        <div class="field">
-          <label>Entidade Externa (opcional)</label>
-          <input class="control" name="externalCompanyName" placeholder="Nome da produtora" />
-        </div>
-        <div class="field">
-          <label>Valor Bruto Total (€ opcional)</label>
-          <input class="control mono" type="number" min="0" step="5" name="grossAmount" value="0" />
-        </div>
-      </div>
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button type="button" class="btn btn-outline" id="modal-cancel">Fechar</button>
-        <button type="submit" class="btn btn-solid">Guardar</button>
+        <button type="submit" class="btn btn-solid">Bloquear Data</button>
       </div>
     </form>`
   );
@@ -2308,10 +2267,8 @@ function openCalendarDayModal(user, dateStr) {
       userId: user.id,
       startDate: dateStr,
       endDate: fd.get('endDate') || dateStr,
-      status: fd.get('status'),
-      title: fd.get('title'),
-      externalCompanyName: fd.get('externalCompanyName'),
-      grossAmount: Number(fd.get('grossAmount') || 0)
+      status: 'unavailable',
+      title: fd.get('title')
     });
     if (!res.ok) {
       showToast(res.error || 'Erro ao atualizar agenda.');
@@ -2419,8 +2376,8 @@ function bindGlobalEvents(user) {
   const btnTopJob = document.getElementById('btn-top-create-job');
   if (btnTopJob) btnTopJob.onclick = () => openCreateJobModal(user);
 
-  const btnTopExt = document.getElementById('btn-top-ext-work');
-  if (btnTopExt) btnTopExt.onclick = () => openCalendarDayModal(user, new Date().toISOString().slice(0, 10));
+  const btnTopBlock = document.getElementById('btn-top-block-date');
+  if (btnTopBlock) btnTopBlock.onclick = () => openCalendarDayModal(user, new Date().toISOString().slice(0, 10));
 
   const btnPush = document.getElementById('btn-enable-push');
   if (btnPush) {
