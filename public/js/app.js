@@ -34,7 +34,8 @@ const ICON = {
   chevL: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
   chevR: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
   close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-  search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`
+  search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+  logout: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`
 };
 
 const savedTheme = localStorage.getItem('freework_theme') || 'dark';
@@ -71,6 +72,10 @@ const ui = {
   calYear: new Date().getFullYear(),
   calMonth: new Date().getMonth(),
   selectedBookingId: null,
+  authMode: 'login', // 'login' | 'signup' | 'reset'
+  authError: '',
+  authMessage: '',
+  authBusy: false,
   searchFilters: {
     specialty: '',
     district: '',
@@ -175,10 +180,249 @@ function getNavItems(user) {
 }
 
 // ============================================================
+// AUTENTICAÇÃO (LOGIN / REGISTO / RECUPERAÇÃO)
+// ============================================================
+function renderAuthScreen() {
+  const isSignup = ui.authMode === 'signup';
+  const isReset = ui.authMode === 'reset';
+
+  return `
+    <div class="auth-shell">
+      <div class="auth-card">
+        <div class="auth-head">
+          <div class="brand-lockup">
+            <span class="brand-mark">F</span>
+            <span class="brand-name">Freework</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="brand-tag">PT·AV</span>
+            <button class="btn btn-outline btn-xs" id="btn-theme" title="Alternar tema claro/escuro">
+              ${ui.theme === 'dark' ? ICON.sun : ICON.moon}
+            </button>
+          </div>
+        </div>
+
+        <div class="auth-body">
+          <div style="margin-bottom:16px">
+            <h1 style="font-size:16px;font-weight:600;letter-spacing:-0.01em">
+              ${isSignup ? 'Criar conta profissional' : isReset ? 'Recuperar palavra-passe' : 'Entrar na consola'}
+            </h1>
+            <p style="font-size:12.5px;color:var(--ink-secondary);margin-top:3px">
+              ${
+                isSignup
+                  ? 'Escalas, disponibilidade privada, acordos de cachets e relatórios para o setor audiovisual.'
+                  : isReset
+                  ? 'Indica o teu email para receberes o link de redefinição.'
+                  : 'Acede à tua agenda, vagas abertas e negociações em curso.'
+              }
+            </p>
+          </div>
+
+          ${
+            !isReset
+              ? `<div class="auth-tabs">
+                  <button type="button" class="auth-tab ${!isSignup ? 'active' : ''}" data-auth-mode="login">Entrar</button>
+                  <button type="button" class="auth-tab ${isSignup ? 'active' : ''}" data-auth-mode="signup">Criar Conta</button>
+                </div>`
+              : ''
+          }
+
+          ${ui.authError ? `<div class="auth-alert error">${esc(ui.authError)}</div>` : ''}
+          ${ui.authMessage ? `<div class="auth-alert ok">${esc(ui.authMessage)}</div>` : ''}
+
+          ${
+            isReset
+              ? `<form id="form-auth-reset">
+                  <div class="field">
+                    <label>Email da conta</label>
+                    <input class="control" type="email" name="email" required placeholder="nome@exemplo.pt" autocomplete="email" />
+                  </div>
+                  <button class="btn btn-solid" style="width:100%" type="submit" ${ui.authBusy ? 'disabled' : ''}>
+                    ${ui.authBusy ? 'A enviar...' : 'Enviar email de recuperação'}
+                  </button>
+                  <div style="margin-top:12px;text-align:center">
+                    <button type="button" class="btn-link" data-auth-mode="login">Voltar ao login</button>
+                  </div>
+                </form>`
+              : isSignup
+              ? `<form id="form-auth-signup">
+                  <div class="field-grid">
+                    <div class="field">
+                      <label>Perfil</label>
+                      <select class="control" name="role" id="signup-role">
+                        <option value="technician">Técnico Freelancer</option>
+                        <option value="company">Empresa Audiovisual</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label>Distrito Base</label>
+                      <select class="control" name="district">
+                        ${DISTRICTS.map((di) => `<option value="${di}">${di}</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>Nome / Designação da Empresa</label>
+                    <input class="control" name="name" required placeholder="Ex.: João Silva ou Produtora AV Lda." autocomplete="name" />
+                  </div>
+                  <div class="field-grid">
+                    <div class="field">
+                      <label>Email</label>
+                      <input class="control" type="email" name="email" required placeholder="nome@exemplo.pt" autocomplete="email" />
+                    </div>
+                    <div class="field">
+                      <label>Palavra-passe (mín. 6)</label>
+                      <input class="control" type="password" name="password" required minlength="6" placeholder="••••••••" autocomplete="new-password" />
+                    </div>
+                  </div>
+                  <div class="field-grid">
+                    <div class="field">
+                      <label>NIF (Empresas) / Telefone</label>
+                      <input class="control mono" name="nifOrPhone" placeholder="NIF ou +351 9..." />
+                    </div>
+                    <div class="field">
+                      <label>Valência Principal</label>
+                      <select class="control" name="specialty">
+                        ${SPECIALTIES.map((sp) => `<option value="${sp}">${sp}</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+                  <button class="btn btn-solid" style="width:100%;margin-top:4px" type="submit" ${ui.authBusy ? 'disabled' : ''}>
+                    ${ui.authBusy ? 'A criar conta...' : 'Criar Conta Freework'}
+                  </button>
+                </form>`
+              : `<form id="form-auth-login">
+                  <div class="field">
+                    <label>Email</label>
+                    <input class="control" type="email" name="email" required placeholder="nome@exemplo.pt" autocomplete="email" />
+                  </div>
+                  <div class="field">
+                    <label>Palavra-passe</label>
+                    <input class="control" type="password" name="password" required placeholder="••••••••" autocomplete="current-password" />
+                  </div>
+                  <button class="btn btn-solid" style="width:100%;margin-top:4px" type="submit" ${ui.authBusy ? 'disabled' : ''}>
+                    ${ui.authBusy ? 'A entrar...' : 'Entrar'}
+                  </button>
+                  <div style="margin-top:12px;text-align:center">
+                    <button type="button" class="btn-link" data-auth-mode="reset">Esqueci-me da palavra-passe</button>
+                  </div>
+                </form>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindAuthEvents() {
+  const btnTheme = document.getElementById('btn-theme');
+  if (btnTheme) {
+    btnTheme.onclick = () => {
+      ui.theme = ui.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', ui.theme);
+      localStorage.setItem('freework_theme', ui.theme);
+      render();
+    };
+  }
+
+  document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.authMode = btn.dataset.authMode;
+      ui.authError = '';
+      ui.authMessage = '';
+      render();
+    };
+  });
+
+  const loginForm = document.getElementById('form-auth-login');
+  if (loginForm) {
+    loginForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      ui.authBusy = true;
+      ui.authError = '';
+      ui.authMessage = '';
+      render();
+      const res = await store.signIn(fd.get('email'), fd.get('password'));
+      ui.authBusy = false;
+      if (!res.ok) {
+        ui.authError = res.error === 'Invalid login credentials' ? 'Email ou palavra-passe incorretos.' : res.error;
+      }
+      render();
+    };
+  }
+
+  const signupForm = document.getElementById('form-auth-signup');
+  if (signupForm) {
+    signupForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const role = fd.get('role');
+      const nifOrPhone = String(fd.get('nifOrPhone') || '').trim();
+      ui.authBusy = true;
+      ui.authError = '';
+      ui.authMessage = '';
+      render();
+      const res = await store.signUp({
+        role,
+        name: fd.get('name'),
+        email: fd.get('email'),
+        password: fd.get('password'),
+        district: fd.get('district'),
+        nif: role === 'company' ? nifOrPhone : '',
+        phone: role === 'technician' ? nifOrPhone : '',
+        specialty: fd.get('specialty')
+      });
+      ui.authBusy = false;
+      if (!res.ok) {
+        ui.authError = res.error;
+      } else if (res.needsEmailConfirmation) {
+        ui.authMode = 'login';
+        ui.authMessage = 'Conta criada! Confirma o email que te enviámos e depois entra com a tua palavra-passe.';
+      }
+      render();
+    };
+  }
+
+  const resetForm = document.getElementById('form-auth-reset');
+  if (resetForm) {
+    resetForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      ui.authBusy = true;
+      ui.authError = '';
+      ui.authMessage = '';
+      render();
+      const res = await store.resetPassword(fd.get('email'));
+      ui.authBusy = false;
+      if (!res.ok) {
+        ui.authError = res.error;
+      } else {
+        ui.authMessage = 'Email de recuperação enviado. Verifica a tua caixa de entrada.';
+      }
+      render();
+    };
+  }
+}
+
+// ============================================================
 // SHELL PRINCIPAL
 // ============================================================
 function render() {
+  const appEl = document.getElementById('app');
+
+  if (!store.state.ready) {
+    appEl.innerHTML = `<div class="loading-screen" style="width:100%"><span>A ligar ao Freework...</span></div>`;
+    return;
+  }
+
   const user = store.getCurrentUser();
+  if (!store.state.session || !user) {
+    appEl.innerHTML = renderAuthScreen();
+    bindAuthEvents();
+    return;
+  }
+
   const navItems = getNavItems(user);
   if (!navItems.some((n) => n.id === ui.tab)) {
     ui.tab = navItems[0].id;
@@ -187,7 +431,6 @@ function render() {
   const unreadNotifs = store.state.notifications.filter((n) => n.userId === user.id && !n.read).length;
   const activeNav = navItems.find((n) => n.id === ui.tab);
 
-  const appEl = document.getElementById('app');
   const activeEl = document.activeElement;
   const focusState =
     activeEl && activeEl.id && activeEl.dataset?.keepFocus === 'true'
@@ -218,21 +461,15 @@ function render() {
       </nav>
 
       <div class="rail-bottom">
-        <div class="switcher-label">Sessão ativa</div>
-        <select class="switcher-select" id="user-switch">
-          ${store.state.users
-            .map(
-              (u) =>
-                `<option value="${u.id}" ${u.id === user.id ? 'selected' : ''}>[${
-                  u.role === 'admin' ? 'ADM' : u.role === 'company' ? 'EMP' : 'TEC'
-                }] ${esc(u.name)}</option>`
-            )
-            .join('')}
-        </select>
-        <div class="rail-util-row">
-          <button class="btn btn-outline btn-xs" id="btn-new-account">${ICON.plus} Conta</button>
-          <button class="btn btn-outline btn-xs" id="btn-reset-demo">Repor</button>
+        <div class="switcher-label">Conta autenticada</div>
+        <div class="session-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <strong style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(user.name)}</strong>
+            <span class="brand-tag">${user.role === 'admin' ? 'ADM' : user.role === 'company' ? 'EMP' : 'TEC'}</span>
+          </div>
+          <div class="mono" style="font-size:10.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(user.email)}</div>
         </div>
+        <button class="btn btn-outline btn-xs" id="btn-sign-out" style="width:100%">${ICON.logout} Terminar sessão</button>
       </div>
     </aside>
 
@@ -268,6 +505,9 @@ function render() {
               ? `<button class="btn btn-solid btn-xs" id="btn-top-ext-work">${ICON.plus} Registo Externo</button>`
               : ''
           }
+          <button class="btn btn-outline btn-xs mobile-only" id="btn-sign-out-top" title="Terminar sessão">
+            ${ICON.logout}
+          </button>
         </div>
       </header>
 
@@ -785,7 +1025,10 @@ function renderJobsView(user) {
         </div>
 
         <div>
-          ${filteredTechs
+          ${
+            filteredTechs.length === 0
+              ? `<div class="panel-body" style="color:var(--ink-muted)">Nenhum técnico registado corresponde aos filtros atuais.</div>`
+              : filteredTechs
             .map((t) => {
               const avail = store.isTechnicianAvailableForDates(t.id, searchDates);
               const stats = store.getUserRatingStats(t.id);
@@ -871,17 +1114,13 @@ function renderJobsView(user) {
         normText(job.district).includes(qNorm) ||
         normText(job.description).includes(qNorm);
 
-      const jobBookings = store.state.bookings.filter((b) => b.jobId === job.id);
-
       const matchingSlots = job.slots
         .map((s) => {
           const avail =
             user.role === 'technician'
               ? store.isTechnicianAvailableForDates(user.id, s.dates)
               : { allFree: true, freeDates: s.dates };
-          const closedCount = jobBookings.filter(
-            (b) => b.slotId === s.id && (b.status === 'confirmed' || b.status === 'completed_event')
-          ).length;
+          const closedCount = store.getSlotClosedCount(job.id, s.id);
           const openSpots = Math.max(0, (s.quantity || 1) - closedCount);
           return { slot: s, avail, openSpots };
         })
@@ -1478,8 +1717,8 @@ function renderProfileView(user) {
             </div>
             <div class="field-grid">
               <div class="field">
-                <label>Email (notificações de data fechada)</label>
-                <input class="control" type="email" name="email" value="${esc(user.email)}" required />
+                <label>Email de autenticação (não editável)</label>
+                <input class="control" type="email" name="email" value="${esc(user.email)}" readonly style="opacity:.75;cursor:not-allowed" />
               </div>
               <div class="field">
                 <label>${user.role === 'company' ? 'NIF' : 'Contacto Telefónico'}</label>
@@ -1719,7 +1958,7 @@ function openCreateJobModal(company) {
     document.getElementById('slots-container').insertAdjacentHTML('beforeend', renderSlotInputRow());
   };
 
-  document.getElementById('form-create-job').onsubmit = (e) => {
+  document.getElementById('form-create-job').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const slots = Array.from(document.querySelectorAll('.slot-row')).map((row) => ({
@@ -1729,7 +1968,7 @@ function openCreateJobModal(company) {
       suggestedDailyRate: Number(row.querySelector('[data-f="rate"]').value || 250)
     }));
 
-    store.createJob({
+    const res = await store.createJob({
       companyId: company.id,
       title: fd.get('title'),
       location: fd.get('location'),
@@ -1739,6 +1978,10 @@ function openCreateJobModal(company) {
       description: fd.get('description'),
       slots
     });
+    if (!res.ok) {
+      showToast(res.error || 'Erro ao publicar trabalho.');
+      return;
+    }
     closeModal();
     showToast('Trabalho publicado.');
   };
@@ -1844,7 +2087,7 @@ function openProposalModal({ mode, jobId, slotId, technicianId, companyId, booki
   );
 
   document.getElementById('modal-cancel').onclick = closeModal;
-  document.getElementById('form-proposal').onsubmit = (e) => {
+  document.getElementById('form-proposal').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const extraAmt = Number(fd.get('extraAmount') || 0);
@@ -1858,7 +2101,11 @@ function openProposalModal({ mode, jobId, slotId, technicianId, companyId, booki
 
     if (isCounter) {
       const u = store.getCurrentUser();
-      store.sendCounterProposal(bookingId, u.id, u.role, payload);
+      const res = await store.sendCounterProposal(bookingId, u.id, u.role, payload);
+      if (!res.ok) {
+        showToast(res.error || 'Erro ao enviar contra-proposta.');
+        return;
+      }
       closeModal();
       showToast('Contra-proposta registada.');
       return;
@@ -1870,7 +2117,7 @@ function openProposalModal({ mode, jobId, slotId, technicianId, companyId, booki
     if (sel) [finalJobId, finalSlotId] = sel.value.split('|');
 
     const flexDates = fd.getAll('flexDates');
-    const res = store.startBooking({
+    const res = await store.startBooking({
       jobId: finalJobId,
       slotId: finalSlotId,
       technicianId,
@@ -1878,13 +2125,15 @@ function openProposalModal({ mode, jobId, slotId, technicianId, companyId, booki
       selectedDates: flexDates.length ? flexDates : undefined,
       proposal: payload
     });
-    closeModal();
-    if (res.ok) {
-      ui.selectedBookingId = res.booking.id;
-      ui.tab = 'chat';
-      render();
-      showToast('Proposta enviada.');
+    if (!res.ok) {
+      showToast(res.error || 'Erro ao submeter proposta.');
+      return;
     }
+    closeModal();
+    ui.selectedBookingId = res.booking.id;
+    ui.tab = 'chat';
+    render();
+    showToast('Proposta enviada.');
   };
 }
 
@@ -1956,12 +2205,12 @@ function openRatingModal(booking, currentUser) {
     };
   });
 
-  document.getElementById('form-rating').onsubmit = (e) => {
+  document.getElementById('form-rating').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const criteria = {};
     for (const c of criteriaDefs) criteria[c.key] = Number(fd.get(c.key));
-    const res = store.submitRating({
+    const res = await store.submitRating({
       bookingId: booking.id,
       targetId,
       targetRole,
@@ -2037,16 +2286,16 @@ function openCalendarDayModal(user, dateStr) {
 
   document.getElementById('modal-cancel').onclick = closeModal;
   document.querySelectorAll('[data-del-cal]').forEach((btn) => {
-    btn.onclick = () => {
-      store.removeCalendarEvent(btn.dataset.delCal);
+    btn.onclick = async () => {
+      await store.removeCalendarEvent(btn.dataset.delCal);
       closeModal();
       showToast('Registo eliminado.');
     };
   });
-  document.getElementById('form-cal-day').onsubmit = (e) => {
+  document.getElementById('form-cal-day').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    store.addManualCalendarEvent({
+    const res = await store.addManualCalendarEvent({
       userId: user.id,
       startDate: dateStr,
       endDate: fd.get('endDate') || dateStr,
@@ -2055,6 +2304,10 @@ function openCalendarDayModal(user, dateStr) {
       externalCompanyName: fd.get('externalCompanyName'),
       grossAmount: Number(fd.get('grossAmount') || 0)
     });
+    if (!res.ok) {
+      showToast(res.error || 'Erro ao atualizar agenda.');
+      return;
+    }
     closeModal();
     showToast('Agenda atualizada.');
   };
@@ -2093,77 +2346,20 @@ function openPublicProfileModal(targetId, viewer) {
   );
 }
 
-function openRegisterModal() {
-  openModal(
-    'Nova Conta Freework',
-    `<form id="form-register">
-      <div class="field-grid">
-        <div class="field">
-          <label>Perfil</label>
-          <select class="control" name="role">
-            <option value="technician">Técnico Freelancer</option>
-            <option value="company">Empresa Audiovisual</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>Distrito</label>
-          <select class="control" name="district">${DISTRICTS.map((di) => `<option value="${di}">${di}</option>`).join('')}</select>
-        </div>
-      </div>
-      <div class="field">
-        <label>Nome / Firma</label>
-        <input class="control" name="name" required />
-      </div>
-      <div class="field-grid">
-        <div class="field">
-          <label>Email</label>
-          <input class="control" type="email" name="email" required />
-        </div>
-        <div class="field">
-          <label>NIF (Empresas)</label>
-          <input class="control mono" name="nif" />
-        </div>
-      </div>
-      <div class="field">
-        <label>Valência Principal</label>
-        <select class="control" name="specialty">${SPECIALTIES.map((sp) => `<option value="${sp}">${sp}</option>`).join('')}</select>
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button type="button" class="btn btn-outline" id="modal-cancel">Cancelar</button>
-        <button type="submit" class="btn btn-solid">Registar</button>
-      </div>
-    </form>`
-  );
-  document.getElementById('modal-cancel').onclick = closeModal;
-  document.getElementById('form-register').onsubmit = (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const created = store.registerUser({
-      role: fd.get('role'),
-      name: fd.get('name'),
-      email: fd.get('email'),
-      district: fd.get('district'),
-      nif: fd.get('nif'),
-      specialties: [fd.get('specialty')]
-    });
-    closeModal();
-    ui.tab = 'dashboard';
-    render();
-    showToast(`Sessão iniciada: ${created.name}`);
-  };
-}
-
 // ============================================================
 // EVENTOS
 // ============================================================
 function bindGlobalEvents(user) {
-  const sw = document.getElementById('user-switch');
-  if (sw) {
-    sw.onchange = () => {
-      ui.selectedBookingId = null;
-      store.switchUser(sw.value);
-    };
-  }
+  const handleSignOut = async () => {
+    ui.selectedBookingId = null;
+    ui.authError = '';
+    ui.authMessage = '';
+    await store.signOut();
+  };
+  const btnSignOut = document.getElementById('btn-sign-out');
+  const btnSignOutTop = document.getElementById('btn-sign-out-top');
+  if (btnSignOut) btnSignOut.onclick = handleSignOut;
+  if (btnSignOutTop) btnSignOutTop.onclick = handleSignOut;
 
   const btnTheme = document.getElementById('btn-theme');
   if (btnTheme) {
@@ -2188,19 +2384,6 @@ function bindGlobalEvents(user) {
       render();
     };
   });
-
-  const btnNewAcc = document.getElementById('btn-new-account');
-  if (btnNewAcc) btnNewAcc.onclick = openRegisterModal;
-
-  const btnReset = document.getElementById('btn-reset-demo');
-  if (btnReset) {
-    btnReset.onclick = () => {
-      if (confirm('Repor estado inicial de demonstração?')) {
-        store.resetDemo();
-        showToast('Estado reposto.');
-      }
-    };
-  }
 
   const btnNotifs = document.getElementById('btn-notifs');
   if (btnNotifs) {
@@ -2380,8 +2563,8 @@ function bindTabEvents(user) {
   if (jfltResetEmpty) jfltResetEmpty.onclick = resetJobFilters;
 
   document.querySelectorAll('[data-toggle-fav]').forEach((btn) => {
-    btn.onclick = () => {
-      store.toggleFavoriteTech(user.id, btn.dataset.toggleFav);
+    btn.onclick = async () => {
+      await store.toggleFavoriteTech(user.id, btn.dataset.toggleFav);
       showToast('Favoritos atualizados.');
     };
   });
@@ -2418,12 +2601,13 @@ function bindTabEvents(user) {
 
   const chatForm = document.getElementById('chat-send-form');
   if (chatForm) {
-    chatForm.onsubmit = (e) => {
+    chatForm.onsubmit = async (e) => {
       e.preventDefault();
       const inp = document.getElementById('chat-input');
-      if (!inp.value.trim()) return;
-      store.sendChatMessage(ui.selectedBookingId, user.id, inp.value);
+      const txt = inp.value.trim();
+      if (!txt) return;
       inp.value = '';
+      await store.sendChatMessage(ui.selectedBookingId, user.id, txt);
     };
   }
 
@@ -2436,22 +2620,22 @@ function bindTabEvents(user) {
   document.querySelectorAll('[data-accept-prop]').forEach((btn) => {
     btn.onclick = async () => {
       const [bId, pId] = btn.dataset.acceptProp.split('|');
-      await store.acceptProposal(bId, pId, user.id);
-      showToast('Data fechada. Agenda bloqueada e email enviado.');
+      const res = await store.acceptProposal(bId, pId, user.id);
+      showToast(res.ok ? 'Data fechada. Agenda bloqueada.' : (res.error || 'Erro ao fechar data.'));
     };
   });
 
   document.querySelectorAll('[data-decline-booking]').forEach((btn) => {
-    btn.onclick = () => {
-      store.declineBooking(btn.dataset.declineBooking, user.id);
+    btn.onclick = async () => {
+      await store.declineBooking(btn.dataset.declineBooking, user.id);
       showToast('Proposta recusada.');
     };
   });
 
   const btnComp = document.getElementById('btn-mark-completed');
   if (btnComp) {
-    btnComp.onclick = () => {
-      store.markEventCompleted(ui.selectedBookingId, user.id);
+    btnComp.onclick = async () => {
+      await store.markEventCompleted(ui.selectedBookingId, user.id);
       showToast('Evento Concluído registado.');
     };
   }
@@ -2499,15 +2683,14 @@ function bindTabEvents(user) {
     document.querySelectorAll('#profile-specs .spec-pill').forEach((ch) => {
       ch.onclick = () => ch.classList.toggle('on');
     });
-    profForm.onsubmit = (e) => {
+    profForm.onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const selectedSpecs = Array.from(document.querySelectorAll('#profile-specs .spec-pill.on')).map((el) => el.dataset.spec);
       const link = String(fd.get('portfolioLink') || '').trim();
-      store.updateProfile(user.id, {
+      const res = await store.updateProfile(user.id, {
         name: fd.get('name'),
         district: fd.get('district'),
-        email: fd.get('email'),
         nif: user.role === 'company' ? fd.get('nif') : user.nif,
         phone: user.role === 'technician' ? fd.get('phone') : user.phone,
         bio: fd.get('bio'),
@@ -2516,38 +2699,38 @@ function bindTabEvents(user) {
         specialties: selectedSpecs,
         showCompanyHistory: user.role === 'technician' ? fd.get('showCompanyHistory') === 'on' : undefined
       });
-      showToast('Ficha atualizada.');
+      showToast(res.ok ? 'Ficha atualizada.' : (res.error || 'Erro ao guardar ficha.'));
     };
   }
 
   document.querySelectorAll('[data-verify-user]').forEach((btn) => {
-    btn.onclick = () => {
-      store.verifyUser(btn.dataset.verifyUser, true);
+    btn.onclick = async () => {
+      await store.verifyUser(btn.dataset.verifyUser, true);
       showToast('Conta validada.');
     };
   });
   document.querySelectorAll('[data-suspend-user]').forEach((btn) => {
-    btn.onclick = () => {
-      store.toggleSuspendUser(btn.dataset.suspendUser);
+    btn.onclick = async () => {
+      await store.toggleSuspendUser(btn.dataset.suspendUser);
       showToast('Estado da conta alterado.');
     };
   });
   document.querySelectorAll('[data-resolve-alert]').forEach((btn) => {
-    btn.onclick = () => {
-      store.resolveBackofficeAlert(btn.dataset.resolveAlert);
+    btn.onclick = async () => {
+      await store.resolveBackofficeAlert(btn.dataset.resolveAlert);
       showToast('Ocorrência arquivada.');
     };
   });
 }
 
-function importExternalICS(user, icsText) {
+async function importExternalICS(user, icsText) {
   const parsed = parseICSEvents(icsText);
   if (parsed.length === 0) {
     showToast('Sem eventos válidos no ficheiro .ics.');
     return;
   }
   for (const ev of parsed.slice(0, 60)) {
-    store.addManualCalendarEvent({
+    await store.addManualCalendarEvent({
       userId: user.id,
       startDate: ev.startDate,
       endDate: ev.endDate,
@@ -2561,4 +2744,4 @@ function importExternalICS(user, icsText) {
 
 store.subscribe(() => render());
 render();
-store.initCloudSync();
+store.init();

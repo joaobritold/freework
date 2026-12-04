@@ -1138,9 +1138,123 @@ textarea.control {
   display: none;
 }
 
+.mobile-only {
+  display: none;
+}
+
+/* ─── Auth Screen & Session Card ──────────────────────────────── */
+.auth-shell {
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--bg-app);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 460px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.auth-head {
+  height: 52px;
+  padding: 0 18px;
+  background: var(--bg-rail);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.auth-body {
+  padding: 20px;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  margin-bottom: 16px;
+}
+
+.auth-tab {
+  height: 30px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.auth-tab.active {
+  background: var(--bg-surface);
+  color: var(--ink);
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+}
+
+.auth-alert {
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+}
+
+.auth-alert.error {
+  border-color: rgba(215, 58, 73, 0.5);
+  background: rgba(215, 58, 73, 0.1);
+  color: var(--st-danger);
+}
+
+.auth-alert.ok {
+  border-color: rgba(46, 160, 67, 0.5);
+  background: rgba(46, 160, 67, 0.1);
+  color: var(--st-free);
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.btn-link:hover {
+  color: var(--ink);
+}
+
+.session-card {
+  padding: 8px 9px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 @media (max-width: 960px) {
   .rail {
     display: none;
+  }
+  .mobile-only {
+    display: inline-flex;
   }
   .metric-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

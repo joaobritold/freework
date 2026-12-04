@@ -1,11 +1,11 @@
-const CACHE_NAME = 'freework-v4';
+const CACHE_NAME = 'freework-v5';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icon.svg',
   './css/styles.css',
-  './js/mqtt.min.js',
+  './js/supabaseClient.js',
   './js/store.js',
   './js/calendarSync.js',
   './js/app.js'
@@ -28,7 +28,13 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || event.request.url.includes('/api/')) return;
+  if (
+    event.request.method !== 'GET' ||
+    event.request.url.includes('/api/') ||
+    event.request.url.includes('supabase.co')
+  ) {
+    return;
+  }
   event.respondWith(
     fetch(event.request)
       .then((res) => {
