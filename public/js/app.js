@@ -1,0 +1,2172 @@
+import {
+  store,
+  SPECIALTIES,
+  DISTRICTS,
+  formatCurrency,
+  formatDatePT,
+  getDateRange
+} from './store.js';
+import {
+  downloadICSFile,
+  parseICSEvents,
+  buildGoogleCalendarQuickLink,
+  buildOutlookQuickLink,
+  exportCSV
+} from './calendarSync.js';
+
+// Ícones SVG de linha fina (zero emojis)
+const ICON = {
+  overview: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>`,
+  calendar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
+  jobs: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>`,
+  chat: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
+  ledger: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
+  profile: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
+  shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+  plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
+  star: `<svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+  starOutline: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+  download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+  print: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>`,
+  sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/></svg>`,
+  moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  chevL: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+  chevR: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`
+};
+
+const savedTheme = localStorage.getItem('freework_theme') || 'dark';
+document.documentElement.setAttribute('data-theme', savedTheme);
+
+const ui = {
+  tab: 'dashboard',
+  theme: savedTheme,
+  calYear: new Date().getFullYear(),
+  calMonth: new Date().getMonth(),
+  selectedBookingId: null,
+  searchFilters: {
+    specialty: '',
+    district: '',
+    minRating: 0,
+    favoritesOnly: false,
+    startDate: new Date().toISOString().slice(0, 10),
+    endDate: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10)
+  }
+};
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg) {
+  const root = document.getElementById('toast-root');
+  if (!root) return;
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  root.appendChild(el);
+  setTimeout(() => el.remove(), 3800);
+}
+
+function openModal(title, bodyHtml) {
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `
+    <div class="modal-box">
+      <div class="modal-top">
+        <h2>${esc(title)}</h2>
+        <button class="btn btn-outline btn-xs" id="modal-close-x" aria-label="Fechar">${ICON.close}</button>
+      </div>
+      <div class="modal-content">${bodyHtml}</div>
+    </div>`;
+  root.classList.remove('hidden');
+  root.setAttribute('aria-hidden', 'false');
+  document.getElementById('modal-close-x').onclick = closeModal;
+  root.onclick = (e) => {
+    if (e.target === root) closeModal();
+  };
+}
+
+function closeModal() {
+  const root = document.getElementById('modal-root');
+  root.classList.add('hidden');
+  root.setAttribute('aria-hidden', 'true');
+  root.innerHTML = '';
+}
+
+function renderScore(avg, count) {
+  if (avg === null || avg === undefined) {
+    return `<span class="mono" style="color:var(--ink-muted);font-size:11.5px">S/ AVAL.</span>`;
+  }
+  return `<span class="score-badge">${ICON.star} ${avg.toFixed(1)}${count !== undefined ? `<span style="color:var(--ink-muted);font-weight:400">(${count})</span>` : ''}</span>`;
+}
+
+function renderStatusTag(status) {
+  if (status === 'confirmed') return `<span class="status-tag"><span class="dot dot-confirmed"></span>Confirmado</span>`;
+  if (status === 'completed_event') return `<span class="status-tag"><span class="dot dot-free"></span>Evento concluído</span>`;
+  if (status === 'negotiating') return `<span class="status-tag"><span class="dot dot-option"></span>Em negociação</span>`;
+  return `<span class="status-tag"><span class="dot dot-danger"></span>Recusado</span>`;
+}
+
+function getNavItems(user) {
+  const myBookings = store.state.bookings.filter(
+    (b) => b.technicianId === user.id || b.companyId === user.id
+  );
+  const activeNegs = myBookings.filter((b) => b.status === 'negotiating').length;
+  const openAlerts = store.state.backofficeAlerts.filter((a) => a.status !== 'resolved').length;
+  const pendingVerify = store.state.users.filter((u) => !u.verified && u.role !== 'admin').length;
+
+  if (user.role === 'admin') {
+    return [
+      { id: 'backoffice', label: 'Moderação & Contas', icon: ICON.shield, badge: openAlerts + pendingVerify, alert: openAlerts > 0 },
+      { id: 'jobs', label: 'Escalas na Rede', icon: ICON.jobs },
+      { id: 'reports', label: 'Registo de Emails', icon: ICON.ledger }
+    ];
+  }
+
+  return [
+    { id: 'dashboard', label: 'Folha de Serviço', icon: ICON.overview },
+    { id: 'calendar', label: 'Agenda & Sync', icon: ICON.calendar },
+    { id: 'jobs', label: user.role === 'company' ? 'Trabalhos & Equipa' : 'Vagas Abertas', icon: ICON.jobs },
+    { id: 'chat', label: 'Acordos & Chat', icon: ICON.chat, badge: activeNegs },
+    { id: 'reports', label: 'Extrato & Gestão', icon: ICON.ledger },
+    { id: 'profile', label: 'Ficha Técnica', icon: ICON.profile }
+  ];
+}
+
+// ============================================================
+// SHELL PRINCIPAL
+// ============================================================
+function render() {
+  const user = store.getCurrentUser();
+  const navItems = getNavItems(user);
+  if (!navItems.some((n) => n.id === ui.tab)) {
+    ui.tab = navItems[0].id;
+  }
+
+  const unreadNotifs = store.state.notifications.filter((n) => n.userId === user.id && !n.read).length;
+  const activeNav = navItems.find((n) => n.id === ui.tab);
+
+  const appEl = document.getElementById('app');
+  appEl.innerHTML = `
+    <aside class="rail">
+      <div class="rail-brand">
+        <div class="brand-lockup">
+          <span class="brand-mark">F</span>
+          <span class="brand-name">Freework</span>
+        </div>
+        <span class="brand-tag">PT·AV</span>
+      </div>
+
+      <nav class="rail-nav">
+        <div class="rail-section-label">Operação</div>
+        ${navItems
+          .map(
+            (n) => `
+          <button class="nav-item ${ui.tab === n.id ? 'active' : ''}" data-tab="${n.id}">
+            <span class="nav-item-left">${n.icon}<span>${n.label}</span></span>
+            ${n.badge ? `<span class="count-pill ${n.alert ? 'alert' : ''}">${n.badge}</span>` : ''}
+          </button>`
+          )
+          .join('')}
+      </nav>
+
+      <div class="rail-bottom">
+        <div class="switcher-label">Sessão ativa</div>
+        <select class="switcher-select" id="user-switch">
+          ${store.state.users
+            .map(
+              (u) =>
+                `<option value="${u.id}" ${u.id === user.id ? 'selected' : ''}>[${
+                  u.role === 'admin' ? 'ADM' : u.role === 'company' ? 'EMP' : 'TEC'
+                }] ${esc(u.name)}</option>`
+            )
+            .join('')}
+        </select>
+        <div class="rail-util-row">
+          <button class="btn btn-outline btn-xs" id="btn-new-account">${ICON.plus} Conta</button>
+          <button class="btn btn-outline btn-xs" id="btn-reset-demo">Repor</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1>${esc(activeNav?.label || 'Freework')}</h1>
+          <span class="topbar-crumb">
+            ${esc(user.name)} · ${
+              user.role === 'admin'
+                ? 'Backoffice'
+                : `${user.role === 'company' ? 'Produção / Empresa' : 'Técnico Freelancer'} · ${esc(user.district || 'Portugal')}${!user.verified ? ' · Validação pendente' : ''}`
+            }
+          </span>
+        </div>
+
+        <div class="topbar-right">
+          <button class="btn btn-outline btn-xs" id="btn-theme" title="Alternar tema claro/escuro">
+            ${ui.theme === 'dark' ? ICON.sun : ICON.moon}
+          </button>
+          <button class="btn btn-outline btn-xs" id="btn-notifs">
+            ${ICON.bell}
+            <span>Avisos</span>
+            ${unreadNotifs > 0 ? `<span class="count-pill alert">${unreadNotifs}</span>` : ''}
+          </button>
+          ${
+            user.role === 'company'
+              ? `<button class="btn btn-solid btn-xs" id="btn-top-create-job">${ICON.plus} Novo Trabalho</button>`
+              : ''
+          }
+          ${
+            user.role === 'technician'
+              ? `<button class="btn btn-solid btn-xs" id="btn-top-ext-work">${ICON.plus} Registo Externo</button>`
+              : ''
+          }
+        </div>
+      </header>
+
+      <main class="page">
+        ${
+          user.suspended
+            ? `<div class="panel" style="border-color:var(--st-danger)"><div class="panel-body" style="color:var(--st-danger);font-weight:500">Esta conta encontra-se suspensa pelo Backoffice.</div></div>`
+            : ''
+        }
+        ${renderTabContent(user)}
+      </main>
+    </div>
+
+    <nav class="mobile-bar">
+      ${navItems
+        .slice(0, 5)
+        .map(
+          (n) => `
+        <button class="${ui.tab === n.id ? 'active' : ''}" data-tab="${n.id}">
+          ${n.icon}
+          <span>${n.label.split(' ')[0]}</span>
+        </button>`
+        )
+        .join('')}
+    </nav>
+  `;
+
+  bindGlobalEvents(user);
+  bindTabEvents(user);
+}
+
+function renderTabContent(user) {
+  switch (ui.tab) {
+    case 'dashboard':
+      return renderDashboard(user);
+    case 'calendar':
+      return renderCalendarView(user);
+    case 'jobs':
+      return renderJobsView(user);
+    case 'chat':
+      return renderChatView(user);
+    case 'reports':
+      return renderReportsView(user);
+    case 'profile':
+      return renderProfileView(user);
+    case 'backoffice':
+      return renderBackofficeView();
+    default:
+      return renderDashboard(user);
+  }
+}
+
+// ============================================================
+// 1. FOLHA DE SERVIÇO (DASHBOARD)
+// ============================================================
+function renderDashboard(user) {
+  const myBookings = store.state.bookings.filter(
+    (b) => b.technicianId === user.id || b.companyId === user.id
+  );
+  const negotiating = myBookings.filter((b) => b.status === 'negotiating');
+  const confirmed = myBookings.filter((b) => b.status === 'confirmed');
+  const completed = myBookings.filter((b) => b.status === 'completed_event');
+
+  const confirmedSum = confirmed.reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+  const completedSum = completed.reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+  const extEvents = store.state.calendarEvents.filter((e) => e.userId === user.id && e.status === 'external_work');
+  const extSum = extEvents.reduce((s, e) => s + Number(e.grossAmount || 0), 0);
+  const ratingStats = store.getUserRatingStats(user.id);
+
+  return `
+    <section class="metric-strip">
+      <div class="metric-cell">
+        <span class="metric-kicker"><span class="dot dot-option"></span>Propostas em aberto</span>
+        <span class="metric-val">${negotiating.length}</span>
+        <span class="metric-sub">A aguardar resposta no chat</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker"><span class="dot dot-confirmed"></span>Datas fechadas</span>
+        <span class="metric-val">${formatCurrency(confirmedSum)}</span>
+        <span class="metric-sub">${confirmed.length} escala(s) confirmada(s)</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker"><span class="dot dot-free"></span>Evento concluído</span>
+        <span class="metric-val">${formatCurrency(completedSum + (user.role === 'technician' ? extSum : 0))}</span>
+        <span class="metric-sub">${completed.length} app${user.role === 'technician' ? ` · ${extEvents.length} externo(s)` : ''}</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Média anónima (0–5)</span>
+        <span class="metric-val">${ratingStats.average !== null ? ratingStats.average.toFixed(1) : '—'}</span>
+        <span class="metric-sub">${ratingStats.count} avaliação(ões) validada(s)</span>
+      </div>
+    </section>
+
+    <div class="split-2">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Folha de Marcações e Propostas</div>
+            <div class="panel-desc">Valores brutos pagos pela entidade contratante</div>
+          </div>
+          <button class="btn btn-outline btn-xs" data-goto="chat">Ver todos os acordos</button>
+        </div>
+        <div class="table-scroll">
+          ${
+            myBookings.length === 0
+              ? `<div class="panel-body" style="color:var(--ink-muted)">Sem marcações registadas.</div>`
+              : `<table class="ledger">
+                  <thead>
+                    <tr>
+                      <th>Evento / Produção</th>
+                      <th>${user.role === 'company' ? 'Técnico' : 'Empresa'}</th>
+                      <th>Datas</th>
+                      <th>Estado</th>
+                      <th class="num-col">Bruto</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${myBookings
+                      .map((b) => {
+                        const job = store.state.jobs.find((j) => j.id === b.jobId);
+                        const other = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
+                        const lp = b.proposals[b.proposals.length - 1];
+                        return `
+                          <tr class="clickable" data-open-booking="${b.id}">
+                            <td>
+                              <div style="font-weight:600">${esc(job?.title || 'Trabalho')}</div>
+                              <div style="font-size:11.5px;color:var(--ink-muted)">${esc(b.role)} · <span class="mono">${b.regime === 'continuous' ? 'CONTÍNUO' : 'FLEXÍVEL'}</span></div>
+                            </td>
+                            <td>${esc(other?.name)}</td>
+                            <td class="mono" style="font-size:12px">${formatDatePT(b.dates[0])}<div style="color:var(--ink-muted);font-size:11px">${b.dates.length} dia(s)</div></td>
+                            <td>${renderStatusTag(b.status)}</td>
+                            <td class="num-col" style="font-weight:600">${formatCurrency(b.agreedGrossAmount || lp?.totalGross || 0)}</td>
+                          </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>`
+          }
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Estado Operacional</div>
+            <div class="panel-desc">Regras ativas na tua conta</div>
+          </div>
+        </div>
+        <div class="panel-body" style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;color:var(--ink-secondary)">
+          <div style="padding-bottom:10px;border-bottom:1px solid var(--border)">
+            <div style="font-weight:600;color:var(--ink);margin-bottom:2px">Privacidade de Agenda</div>
+            As empresas consultam disponibilidade (Livre / Em opção / Ocupado) mas nunca sabem para que outra empresa trabalhas num dia específico.
+          </div>
+          <div style="padding-bottom:10px;border-bottom:1px solid var(--border)">
+            <div style="font-weight:600;color:var(--ink);margin-bottom:2px">Iniciativa do Valor Bruto</div>
+            Quando entras nas datas de uma empresa, defines tu a proposta inicial. Quando a empresa convida, envia ela o valor inicial.
+          </div>
+          <div style="padding-bottom:10px;border-bottom:1px solid var(--border)">
+            <div style="font-weight:600;color:var(--ink);margin-bottom:2px">Notificações Sem Ruído</div>
+            Emails transacionais são emitidos exclusivamente quando a data fica fechada por ambas as partes.
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:2px">
+            <button class="btn btn-outline btn-xs" data-goto="calendar">Gerir Sincronização iCal</button>
+            <button class="btn btn-outline btn-xs" id="btn-enable-push">Ativar Alertas Push</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+// ============================================================
+// 2. AGENDA & SINCRONIZAÇÃO BIDIRECIONAL
+// ============================================================
+function renderCalendarView(user) {
+  const monthNames = [
+    'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+  ];
+  const firstDay = new Date(ui.calYear, ui.calMonth, 1);
+  const lastDay = new Date(ui.calYear, ui.calMonth + 1, 0);
+  const startWeekday = (firstDay.getDay() + 6) % 7;
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const totalCells = Math.ceil((startWeekday + lastDay.getDate()) / 7) * 7;
+  let cells = '';
+
+  for (let i = 0; i < totalCells; i++) {
+    const dayNum = i - startWeekday + 1;
+    if (dayNum < 1 || dayNum > lastDay.getDate()) {
+      cells += `<div class="cal-cell outside"></div>`;
+      continue;
+    }
+
+    const dt = `${ui.calYear}-${String(ui.calMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    const events =
+      user.role === 'company'
+        ? store.state.bookings
+            .filter((b) => b.companyId === user.id && b.dates.includes(dt) && b.status !== 'declined')
+            .map((b) => {
+              const job = store.state.jobs.find((j) => j.id === b.jobId);
+              const tech = store.getUserById(b.technicianId);
+              return {
+                status: b.status === 'negotiating' ? 'option' : 'confirmed',
+                title: `${tech?.name || ''} · ${job?.title || ''}`
+              };
+            })
+        : store.state.calendarEvents
+            .filter((e) => e.userId === user.id && e.date === dt)
+            .concat(
+              store.state.bookings
+                .filter((b) => b.technicianId === user.id && b.status === 'negotiating' && b.dates.includes(dt))
+                .map((b) => {
+                  const job = store.state.jobs.find((j) => j.id === b.jobId);
+                  return { status: 'option', title: `Opção: ${job?.title || ''}` };
+                })
+            );
+
+    cells += `
+      <div class="cal-cell ${dt === todayStr ? 'is-today' : ''}" data-cal-day="${dt}">
+        <div class="cal-cell-top">
+          <span class="cal-day-number">${String(dayNum).padStart(2, '0')}</span>
+          ${events.length === 0 ? `<span class="dot dot-free" style="opacity:.45"></span>` : ''}
+        </div>
+        ${events
+          .slice(0, 3)
+          .map((ev) => `<div class="cal-bar ${ev.status}" title="${esc(ev.title)}">${esc(ev.title)}</div>`)
+          .join('')}
+        ${events.length > 3 ? `<div class="mono" style="font-size:10px;color:var(--ink-muted)">+${events.length - 3}</div>` : ''}
+      </div>`;
+  }
+
+  const syncUrl = `${window.location.origin}/api/calendar/${user.id}.ics`;
+
+  return `
+    <section class="panel">
+      <div class="cal-toolbar">
+        <div style="display:flex;align-items:center;gap:8px">
+          <button class="btn btn-outline btn-xs" id="cal-prev" aria-label="Mês anterior">${ICON.chevL}</button>
+          <span style="font-weight:600;min-width:150px;text-align:center">${monthNames[ui.calMonth]} <span class="mono">${ui.calYear}</span></span>
+          <button class="btn btn-outline btn-xs" id="cal-next" aria-label="Mês seguinte">${ICON.chevR}</button>
+          <button class="btn btn-outline btn-xs" id="cal-today">Hoje</button>
+        </div>
+        <div class="cal-legend">
+          <span><i class="dot dot-free"></i>Livre</span>
+          <span><i class="dot dot-option"></i>Em opção</span>
+          <span><i class="dot dot-confirmed"></i>Confirmado</span>
+          <span><i class="dot dot-external"></i>Externo / Bloqueado</span>
+        </div>
+      </div>
+
+      <div class="cal-matrix">
+        <div class="cal-dow">Seg</div>
+        <div class="cal-dow">Ter</div>
+        <div class="cal-dow">Qua</div>
+        <div class="cal-dow">Qui</div>
+        <div class="cal-dow">Sex</div>
+        <div class="cal-dow">Sáb</div>
+        <div class="cal-dow">Dom</div>
+        ${cells}
+      </div>
+    </section>
+
+    <div class="cols-2">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Saída iCal — Freework para Google / Apple / Outlook</div>
+            <div class="panel-desc">Subscreve o feed ou exporta ficheiro .ics</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex;gap:6px;margin-bottom:10px">
+            <input class="control mono" style="flex:1;font-size:11.5px" readonly value="${esc(syncUrl)}" id="ics-sub-url" />
+            <button class="btn btn-outline" id="btn-copy-ics-url">Copiar URL</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-solid btn-xs" id="btn-download-ics">${ICON.download} Exportar .ics</button>
+            <a class="btn btn-outline btn-xs" target="_blank" href="https://calendar.google.com/calendar/u/0/r/settings/addbyurl">Google Calendar</a>
+            <a class="btn btn-outline btn-xs" target="_blank" href="https://outlook.live.com/calendar/0/addcalendar">Outlook</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Entrada Bidirecional — Bloquear Dias Ocupados</div>
+            <div class="panel-desc">Importa eventos do Google, Apple iCloud ou Outlook</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex;gap:6px;margin-bottom:10px">
+            <input class="control mono" style="flex:1;font-size:11.5px" placeholder="https://calendar.google.com/calendar/ical/..." id="external-ics-url" value="${esc(user.calendarSync?.externalFeedUrl || '')}" />
+            <button class="btn btn-solid" id="btn-sync-ics-url">Sincronizar</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <label class="btn btn-outline btn-xs" style="cursor:pointer">
+              Carregar ficheiro .ics
+              <input type="file" accept=".ics,text/calendar" id="input-import-ics-file" style="display:none" />
+            </label>
+            <span class="mono" style="font-size:11px;color:var(--ink-muted)">
+              ${user.calendarSync?.lastSyncAt ? `Sync: ${new Date(user.calendarSync.lastSyncAt).toLocaleString('pt-PT')}` : 'Sem feed externo ativo'}
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+// ============================================================
+// 3. TRABALHOS MULTI-DIA & DIRETÓRIO DE TÉCNICOS
+// ============================================================
+function renderJobsView(user) {
+  const jobs = store.state.jobs;
+
+  if (user.role === 'company') {
+    const myJobs = jobs.filter((j) => j.companyId === user.id);
+    const techs = store.state.users.filter((u) => u.role === 'technician' && !u.suspended);
+    const f = ui.searchFilters;
+    const searchDates = getDateRange(f.startDate, f.endDate);
+
+    const filteredTechs = techs.filter((t) => {
+      if (f.specialty && !(t.specialties || []).includes(f.specialty)) return false;
+      if (f.district && t.district !== f.district) return false;
+      if (f.favoritesOnly && !(user.favoriteTechIds || []).includes(t.id)) return false;
+      const stats = store.getUserRatingStats(t.id);
+      if (f.minRating > 0 && (stats.average === null || stats.average < f.minRating)) return false;
+      return true;
+    });
+
+    return `
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Produções & Escalas Multi-dia</div>
+            <div class="panel-desc">Cada função especifica se requer o mesmo técnico todos os dias ou se aceita rotação diária</div>
+          </div>
+          <button class="btn btn-solid btn-xs" id="btn-create-job-main">${ICON.plus} Criar Trabalho</button>
+        </div>
+        ${
+          myJobs.length === 0
+            ? `<div class="panel-body" style="color:var(--ink-muted)">Nenhum trabalho criado.</div>`
+            : myJobs
+                .map((job) => {
+                  const jobBookings = store.state.bookings.filter((b) => b.jobId === job.id);
+                  return `
+                    <div class="job-block">
+                      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">
+                        <div>
+                          <span style="font-weight:600;font-size:14px">${esc(job.title)}</span>
+                          <span style="color:var(--ink-muted);font-size:12px;margin-left:8px">${esc(job.location)}</span>
+                        </div>
+                        <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)</span>
+                      </div>
+                      ${job.description ? `<p style="font-size:12.5px;color:var(--ink-secondary);margin-top:4px">${esc(job.description)}</p>` : ''}
+                      <div class="slot-table">
+                        ${job.slots
+                          .map((s) => {
+                            const closed = jobBookings.filter((b) => b.slotId === s.id && (b.status === 'confirmed' || b.status === 'completed_event')).length;
+                            return `
+                              <div class="slot-line">
+                                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                                  <strong style="font-size:12.5px">${esc(s.role)}</strong>
+                                  <span class="tech-tag ${s.regime}">${s.regime === 'continuous' ? 'Bloco contínuo · mesmo técnico' : 'Dias flexíveis · aceita rotação'}</span>
+                                </div>
+                                <div class="mono" style="font-size:12px;color:var(--ink-secondary)">
+                                  Preenchido ${closed}/${s.quantity} · Ref. ${formatCurrency(s.suggestedDailyRate)}/dia
+                                </div>
+                              </div>`;
+                          })
+                          .join('')}
+                      </div>
+                    </div>`;
+                })
+                .join('')
+        }
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Diretório de Técnicos & Disponibilidade</div>
+            <div class="panel-desc">Apenas estados Livre / Parcial / Ocupado — a empresa nunca vê para quem o técnico trabalha</div>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="field" style="margin:0">
+            <label>Início</label>
+            <input type="date" class="control mono" id="flt-start" value="${f.startDate}" />
+          </div>
+          <div class="field" style="margin:0">
+            <label>Fim</label>
+            <input type="date" class="control mono" id="flt-end" value="${f.endDate}" />
+          </div>
+          <div class="field" style="margin:0;min-width:170px">
+            <label>Especialidade</label>
+            <select class="control" id="flt-spec">
+              <option value="">Todas as funções</option>
+              ${SPECIALTIES.map((sp) => `<option value="${sp}" ${f.specialty === sp ? 'selected' : ''}>${sp}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" style="margin:0;min-width:130px">
+            <label>Distrito</label>
+            <select class="control" id="flt-dist">
+              <option value="">Todos</option>
+              ${DISTRICTS.map((di) => `<option value="${di}" ${f.district === di ? 'selected' : ''}>${di}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" style="margin:0;width:110px">
+            <label>Mínimo</label>
+            <select class="control mono" id="flt-rating">
+              <option value="0" ${f.minRating == 0 ? 'selected' : ''}>0.0+</option>
+              <option value="3" ${f.minRating == 3 ? 'selected' : ''}>3.0+</option>
+              <option value="4" ${f.minRating == 4 ? 'selected' : ''}>4.0+</option>
+              <option value="4.5" ${f.minRating == 4.5 ? 'selected' : ''}>4.5+</option>
+            </select>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:6px;height:34px;font-size:12px;cursor:pointer;padding:0 6px">
+            <input type="checkbox" id="flt-fav" ${f.favoritesOnly ? 'checked' : ''} />
+            Apenas favoritos
+          </label>
+        </div>
+
+        <div>
+          ${filteredTechs
+            .map((t) => {
+              const avail = store.isTechnicianAvailableForDates(t.id, searchDates);
+              const stats = store.getUserRatingStats(t.id);
+              const isFav = (user.favoriteTechIds || []).includes(t.id);
+              const history = store.getTechnicianCompanyHistory(t.id, user);
+
+              return `
+                <div class="tech-row">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <strong style="font-size:13.5px">${esc(t.name)}</strong>
+                      <span style="font-size:12px;color:var(--ink-muted)">${esc(t.district)}</span>
+                      ${renderScore(stats.average, stats.count)}
+                    </div>
+                    <div style="font-size:12px;color:var(--ink-secondary);margin-top:3px">${esc((t.specialties || []).join(' · '))}</div>
+                    <div style="font-size:11.5px;color:var(--ink-muted);margin-top:2px">
+                      ${
+                        history === null
+                          ? 'Histórico de empresas reservado pelo técnico'
+                          : history.length > 0
+                          ? `Trabalhou com: ${history.map(esc).join(', ')}`
+                          : 'Sem histórico público registado'
+                      }
+                    </div>
+                  </div>
+
+                  <div style="font-size:12px;color:var(--ink-secondary)">${esc(t.bio)}</div>
+
+                  <div>
+                    <span class="status-tag">
+                      <span class="dot ${avail.allFree ? 'dot-free' : avail.freeDates.length > 0 ? 'dot-option' : 'dot-external'}"></span>
+                      <span class="mono">${avail.allFree ? 'LIVRE' : avail.freeDates.length > 0 ? `PARCIAL ${avail.freeDates.length}/${searchDates.length}D` : 'OCUPADO'}</span>
+                    </span>
+                  </div>
+
+                  <div style="display:flex;gap:6px;justify-content:flex-end">
+                    <button class="btn btn-outline btn-xs" data-toggle-fav="${t.id}" title="Marcar favorito" style="${isFav ? 'border-color:var(--st-option);color:var(--st-option)' : ''}">
+                      ${isFav ? 'Favorito' : '+ Fav'}
+                    </button>
+                    <button class="btn btn-outline btn-xs" data-view-profile="${t.id}">Ficha</button>
+                    <button class="btn btn-solid btn-xs" data-invite-tech="${t.id}">Convidar</button>
+                  </div>
+                </div>`;
+            })
+            .join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  // Técnico / Admin: Vagas Abertas
+  const openJobs = jobs.filter((j) => j.status === 'open');
+  return `
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">Vagas Abertas em Produções</div>
+          <div class="panel-desc">Ao entrares nas datas da empresa, envias tu o valor bruto inicial da proposta</div>
+        </div>
+      </div>
+      ${openJobs
+        .map((job) => {
+          const comp = store.getUserById(job.companyId);
+          const compRating = store.getUserRatingStats(job.companyId);
+          return `
+            <div class="job-block">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                <div>
+                  <span style="font-weight:600;font-size:14px">${esc(job.title)}</span>
+                  <span style="color:var(--ink-secondary);font-size:12.5px;margin-left:8px">${esc(comp?.name)}</span>
+                  <span style="margin-left:6px">${renderScore(compRating.average, compRating.count)}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <span class="mono" style="font-size:12px;color:var(--ink-secondary)">${esc(job.location)} · ${formatDatePT(job.startDate)} → ${formatDatePT(job.endDate)} (${job.dates.length}d)</span>
+                  <button class="btn btn-outline btn-xs" data-view-profile="${job.companyId}">Ficha Empresa</button>
+                </div>
+              </div>
+              <p style="font-size:12.5px;color:var(--ink-secondary);margin-top:6px">${esc(job.description)}</p>
+
+              <div class="slot-table">
+                ${job.slots
+                  .map((s) => {
+                    const avail =
+                      user.role === 'technician'
+                        ? store.isTechnicianAvailableForDates(user.id, s.dates)
+                        : { allFree: true, freeDates: s.dates };
+                    const blockedContinuous = s.regime === 'continuous' && !avail.allFree;
+                    return `
+                      <div class="slot-line">
+                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                          <strong style="font-size:13px">${esc(s.role)}</strong>
+                          <span class="tech-tag ${s.regime}">${s.regime === 'continuous' ? 'Bloco contínuo · exige todos os dias' : 'Dias flexíveis · aceita dias parciais'}</span>
+                          <span class="mono" style="font-size:11.5px;color:${avail.allFree ? 'var(--st-free)' : 'var(--st-option)'}">
+                            Agenda: ${avail.allFree ? 'Livre' : `${avail.freeDates.length}/${s.dates.length} dias livres`}
+                          </span>
+                        </div>
+                        ${
+                          user.role === 'technician'
+                            ? `<button class="btn btn-solid btn-xs" data-apply-slot="${job.id}|${s.id}" ${
+                                blockedContinuous ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''
+                              }>Entrar nas datas & propor valor</button>`
+                            : ''
+                        }
+                      </div>`;
+                  })
+                  .join('')}
+              </div>
+            </div>`;
+        })
+        .join('')}
+    </section>
+  `;
+}
+
+// ============================================================
+// 4. ACORDOS & MINI-CHAT
+// ============================================================
+function renderChatView(user) {
+  const myBookings = store.state.bookings.filter(
+    (b) => b.technicianId === user.id || b.companyId === user.id
+  );
+  if (!ui.selectedBookingId || !myBookings.some((b) => b.id === ui.selectedBookingId)) {
+    ui.selectedBookingId = myBookings[0]?.id || null;
+  }
+  const active = myBookings.find((b) => b.id === ui.selectedBookingId);
+
+  if (myBookings.length === 0) {
+    return `<div class="panel"><div class="panel-body" style="color:var(--ink-muted)">Sem processos de negociação ativos.</div></div>`;
+  }
+
+  const job = active ? store.state.jobs.find((j) => j.id === active.jobId) : null;
+  const other = active ? store.getUserById(user.role === 'company' ? active.technicianId : active.companyId) : null;
+  const latestProp = active ? active.proposals[active.proposals.length - 1] : null;
+  const canRespondProp = latestProp && latestProp.status === 'pending' && latestProp.senderId !== user.id && active.status === 'negotiating';
+  const alreadyRated = active ? store.hasUserRatedBooking(active.id, user.id) : false;
+
+  return `
+    <div class="negotiation-pane">
+      <div class="neg-sidebar">
+        ${myBookings
+          .map((b) => {
+            const j = store.state.jobs.find((x) => x.id === b.jobId);
+            const o = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
+            const lp = b.proposals[b.proposals.length - 1];
+            return `
+              <div class="neg-thread-item ${b.id === active?.id ? 'active' : ''}" data-select-booking="${b.id}">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px">
+                  <strong style="font-size:13px">${esc(j?.title || 'Trabalho')}</strong>
+                  <span class="mono" style="font-size:12px;font-weight:600">${formatCurrency(b.agreedGrossAmount || lp?.totalGross || 0)}</span>
+                </div>
+                <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">${esc(o?.name)} · ${esc(b.role)}</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+                  ${renderStatusTag(b.status)}
+                  <span class="mono" style="font-size:11px;color:var(--ink-muted)">${b.dates.length}D</span>
+                </div>
+              </div>`;
+          })
+          .join('')}
+      </div>
+
+      ${
+        active
+          ? `
+        <div class="neg-main">
+          <div class="neg-header">
+            <div>
+              <div style="font-weight:600;font-size:14px">${esc(job?.title)} · ${esc(active.role)}</div>
+              <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">
+                ${esc(other?.name)} · <span class="mono">${active.dates.map(formatDatePT).join(', ')}</span> ·
+                <span class="tech-tag ${active.regime}">${active.regime === 'continuous' ? 'Bloco contínuo' : 'Dias flexíveis'}</span>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${
+                active.status === 'confirmed'
+                  ? `<button class="btn btn-approve btn-xs" id="btn-mark-completed">Marcar Evento Concluído</button>
+                     <a class="btn btn-outline btn-xs" target="_blank" href="${buildGoogleCalendarQuickLink({
+                       title: `${job?.title} (${active.role})`,
+                       startDate: active.dates[0],
+                       endDate: active.dates[active.dates.length - 1],
+                       location: job?.location,
+                       details: `Acordo bruto: ${formatCurrency(active.agreedGrossAmount)}`
+                     })}">Google Cal</a>
+                     <a class="btn btn-outline btn-xs" target="_blank" href="${buildOutlookQuickLink({
+                       title: `${job?.title} (${active.role})`,
+                       startDate: active.dates[0],
+                       endDate: active.dates[active.dates.length - 1],
+                       location: job?.location,
+                       details: `Acordo bruto: ${formatCurrency(active.agreedGrossAmount)}`
+                     })}">Outlook</a>`
+                  : ''
+              }
+              ${
+                active.status === 'completed_event' && !alreadyRated
+                  ? `<button class="btn btn-solid btn-xs" id="btn-open-rating">Avaliar (0–5 Anónimo)</button>`
+                  : active.status === 'completed_event' && alreadyRated
+                  ? `<span class="status-tag"><span class="dot dot-free"></span>Avaliação registada</span>`
+                  : ''
+              }
+              ${
+                active.status === 'negotiating'
+                  ? `<button class="btn btn-outline btn-xs" id="btn-open-counter">Nova Contra-proposta</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="neg-stream">
+            ${active.proposals
+              .map((p) => {
+                const sender = store.getUserById(p.senderId);
+                return `
+                  <div class="quote-sheet ${p.status === 'accepted' ? 'accepted' : ''}">
+                    <div class="quote-head">
+                      <span><strong>Proposta Comercial</strong> · ${esc(sender?.name)}</span>
+                      <span class="mono" style="font-size:11px;color:var(--ink-secondary)">
+                        ${p.status === 'accepted' ? 'ACEITE · DATA FECHADA' : p.status === 'pending' ? 'PENDENTE' : p.status === 'countered' ? 'SUBSTITUÍDA' : 'RECUSADA'}
+                      </span>
+                    </div>
+                    <div class="quote-lines">
+                      <div class="quote-line">
+                        <span>Cachet diário (${p.daysCount} dia(s) × ${formatCurrency(p.dailyRate)})</span>
+                        <span class="mono">${formatCurrency(p.dailyRate * p.daysCount)}</span>
+                      </div>
+                      ${(p.extras || [])
+                        .map(
+                          (ex) => `
+                        <div class="quote-line">
+                          <span>Extra: ${esc(ex.label)}</span>
+                          <span class="mono">${formatCurrency(ex.amount)}</span>
+                        </div>`
+                        )
+                        .join('')}
+                      <div class="quote-total">
+                        <span>Valor Bruto (pago pela entidade)</span>
+                        <span class="mono">${formatCurrency(p.totalGross)}</span>
+                      </div>
+                      ${p.note ? `<div style="margin-top:4px;font-size:12px;color:var(--ink-muted)">Obs: ${esc(p.note)}</div>` : ''}
+                    </div>
+                    ${
+                      canRespondProp && p.id === latestProp.id
+                        ? `<div class="quote-actions">
+                             <button class="btn btn-approve btn-xs" data-accept-prop="${active.id}|${p.id}">Aceitar & Fechar Data</button>
+                             <button class="btn btn-outline btn-xs" id="btn-counter-inline">Contra-propor</button>
+                             <button class="btn btn-danger btn-xs" data-decline-booking="${active.id}">Recusar</button>
+                           </div>`
+                        : ''
+                    }
+                  </div>`;
+              })
+              .join('')}
+
+            ${active.messages
+              .map((m) => {
+                if (m.type === 'system') {
+                  return `<div class="chat-log-line">${esc(m.text)}</div>`;
+                }
+                const isMe = m.senderId === user.id;
+                const sender = store.getUserById(m.senderId);
+                return `
+                  <div class="chat-msg ${isMe ? 'mine' : 'other'}">
+                    <div class="chat-meta">${esc(sender?.name)} · ${new Date(m.createdAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</div>
+                    <div>${esc(m.text)}</div>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+
+          <form class="neg-composer" id="chat-send-form">
+            <input class="control" style="flex:1" id="chat-input" placeholder="Escrever nota técnica, horários ou condições..." />
+            <button class="btn btn-solid" type="submit">Enviar</button>
+          </form>
+        </div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+// ============================================================
+// 5. EXTRATO & RELATÓRIOS DE GESTÃO
+// ============================================================
+function renderReportsView(user) {
+  if (user.role === 'admin') {
+    return `
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Registo de Emails Disparados (Exclusivo Datas Fechadas)</div>
+            <div class="panel-desc">Nenhum email é enviado durante mensagens de negociação</div>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="ledger">
+            <thead><tr><th>Data / Hora</th><th>Destinatários</th><th>Assunto</th><th class="num-col">Acordo Bruto</th></tr></thead>
+            <tbody>
+              ${store.state.emailLogs
+                .map(
+                  (e) => `<tr>
+                    <td class="mono" style="font-size:12px">${new Date(e.sentAt).toLocaleString('pt-PT')}</td>
+                    <td>${esc((e.to || []).join(', '))}</td>
+                    <td>${esc(e.subject)}</td>
+                    <td class="num-col">${formatCurrency(e.grossAmount)}</td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  }
+
+  const myBookings = store.state.bookings.filter(
+    (b) => (b.technicianId === user.id || b.companyId === user.id) && (b.status === 'confirmed' || b.status === 'completed_event')
+  );
+  const extWork =
+    user.role === 'technician'
+      ? store.state.calendarEvents.filter((e) => e.userId === user.id && e.status === 'external_work')
+      : [];
+
+  const confirmedTotal = myBookings.filter((b) => b.status === 'confirmed').reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+  const completedTotal = myBookings.filter((b) => b.status === 'completed_event').reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+  const extTotal = extWork.reduce((s, e) => s + Number(e.grossAmount || 0), 0);
+  const totalDays = myBookings.reduce((s, b) => s + b.dates.length, 0) + extWork.length;
+  const grandTotal = confirmedTotal + completedTotal + extTotal;
+  const avgPerDay = totalDays > 0 ? grandTotal / totalDays : 0;
+
+  const breakdown = {};
+  for (const b of myBookings) {
+    const key = user.role === 'company' ? b.role : store.getUserById(b.companyId)?.name || 'Empresa';
+    breakdown[key] = (breakdown[key] || 0) + Number(b.agreedGrossAmount || 0);
+  }
+  for (const e of extWork) {
+    const key = e.externalCompanyName || 'Trabalhos Externos';
+    breakdown[key] = (breakdown[key] || 0) + Number(e.grossAmount || 0);
+  }
+  const maxBar = Math.max(1, ...Object.values(breakdown));
+
+  return `
+    <section class="metric-strip">
+      <div class="metric-cell">
+        <span class="metric-kicker">Volume Bruto Acumulado</span>
+        <span class="metric-val">${formatCurrency(grandTotal)}</span>
+        <span class="metric-sub">Valor pago pela entidade</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Evento Concluído</span>
+        <span class="metric-val">${formatCurrency(completedTotal + extTotal)}</span>
+        <span class="metric-sub">Controlo interno fechado</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Confirmado em Carteira</span>
+        <span class="metric-val">${formatCurrency(confirmedTotal)}</span>
+        <span class="metric-sub">Datas fechadas futuras/atuais</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Média Diária (${totalDays}d)</span>
+        <span class="metric-val">${formatCurrency(avgPerDay)}</span>
+        <span class="metric-sub">Cachet bruto / dia</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">${user.role === 'company' ? 'Repartição por Especialidade' : 'Repartição por Entidade Contratante'}</div>
+          <div class="panel-desc">Valores brutos sem descontos fiscais individuais</div>
+        </div>
+        <div class="no-print" style="display:flex;gap:8px">
+          <button class="btn btn-outline btn-xs" id="btn-export-csv">${ICON.download} Excel (CSV)</button>
+          <button class="btn btn-outline btn-xs" id="btn-export-pdf">${ICON.print} Imprimir / PDF</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        ${
+          Object.keys(breakdown).length === 0
+            ? `<span style="color:var(--ink-muted)">Sem movimentos registados.</span>`
+            : Object.entries(breakdown)
+                .sort((a, b) => b[1] - a[1])
+                .map(
+                  ([label, val]) => `
+                  <div class="breakdown-row">
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</span>
+                    <div class="meter"><div class="meter-fill" style="width:${Math.round((val / maxBar) * 100)}%"></div></div>
+                    <span class="num-col" style="font-weight:600">${formatCurrency(val)}</span>
+                  </div>`
+                )
+                .join('')
+        }
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Extrato Detalhado de Eventos</div>
+      </div>
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead>
+            <tr>
+              <th>Evento</th>
+              <th>${user.role === 'company' ? 'Técnico' : 'Entidade'}</th>
+              <th>Função</th>
+              <th>Período</th>
+              <th>Estado Interno</th>
+              <th class="num-col">Valor Bruto</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${myBookings
+              .map((b) => {
+                const job = store.state.jobs.find((j) => j.id === b.jobId);
+                const other = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
+                return `<tr>
+                  <td style="font-weight:600">${esc(job?.title)}</td>
+                  <td>${esc(other?.name)}</td>
+                  <td>${esc(b.role)}</td>
+                  <td class="mono" style="font-size:12px">${formatDatePT(b.dates[0])} · ${b.dates.length}d</td>
+                  <td>${renderStatusTag(b.status)}</td>
+                  <td class="num-col" style="font-weight:600">${formatCurrency(b.agreedGrossAmount)}</td>
+                </tr>`;
+              })
+              .join('')}
+            ${extWork
+              .map(
+                (e) => `<tr>
+                  <td style="font-weight:600">${esc(e.title)}</td>
+                  <td>${esc(e.externalCompanyName || 'Fora da plataforma')}</td>
+                  <td>Registo externo</td>
+                  <td class="mono" style="font-size:12px">${formatDatePT(e.date)} · 1d</td>
+                  <td><span class="status-tag"><span class="dot dot-external"></span>Externo</span></td>
+                  <td class="num-col" style="font-weight:600">${formatCurrency(e.grossAmount)}</td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+// ============================================================
+// 6. FICHA TÉCNICA / PERFIL SIMPLES
+// ============================================================
+function renderProfileView(user) {
+  const stats = store.getUserRatingStats(user.id);
+  const history = user.role === 'technician' ? store.getTechnicianCompanyHistory(user.id, user) : [];
+
+  return `
+    <div class="split-2">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Ficha de Perfil — ${esc(user.name)}</div>
+            <div class="panel-desc">Informação direta de trabalho, sem excessos</div>
+          </div>
+          ${renderScore(stats.average, stats.count)}
+        </div>
+        <div class="panel-body">
+          <form id="profile-form">
+            <div class="field-grid">
+              <div class="field">
+                <label>Nome / Designação</label>
+                <input class="control" name="name" value="${esc(user.name)}" required />
+              </div>
+              <div class="field">
+                <label>Distrito Base</label>
+                <select class="control" name="district">
+                  ${DISTRICTS.map((di) => `<option value="${di}" ${user.district === di ? 'selected' : ''}>${di}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="field-grid">
+              <div class="field">
+                <label>Email (notificações de data fechada)</label>
+                <input class="control" type="email" name="email" value="${esc(user.email)}" required />
+              </div>
+              <div class="field">
+                <label>${user.role === 'company' ? 'NIF' : 'Contacto Telefónico'}</label>
+                <input class="control mono" name="${user.role === 'company' ? 'nif' : 'phone'}" value="${esc(user.role === 'company' ? user.nif || '' : user.phone || '')}" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Apresentação Técnica</label>
+              <textarea class="control" rows="3" name="bio">${esc(user.bio || '')}</textarea>
+            </div>
+            <div class="field">
+              <label>Referências / Material / Certificações</label>
+              <textarea class="control" rows="2" name="portfolioNotes">${esc(user.portfolioNotes || '')}</textarea>
+            </div>
+            <div class="field">
+              <label>Website ou Link de Trabalho (opcional)</label>
+              <input class="control" name="portfolioLink" placeholder="https://..." value="${esc((user.portfolioLinks || [])[0] || '')}" />
+            </div>
+            <div class="field">
+              <label>Valências / Especialidades</label>
+              <div class="spec-pills" id="profile-specs">
+                ${SPECIALTIES.map(
+                  (sp) =>
+                    `<button type="button" class="spec-pill ${(user.specialties || []).includes(sp) ? 'on' : ''}" data-spec="${sp}">${sp}</button>`
+                ).join('')}
+              </div>
+            </div>
+            ${
+              user.role === 'technician'
+                ? `<div style="margin:14px 0;padding:12px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg-subtle)">
+                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500">
+                       <input type="checkbox" name="showCompanyHistory" ${user.showCompanyHistory ? 'checked' : ''} />
+                       <span>Mostrar no perfil as empresas para quem já trabalhei</span>
+                     </label>
+                     <div style="font-size:11.5px;color:var(--ink-muted);margin-top:4px">A agenda diária mantém sempre confidencial para quem estás a trabalhar em cada data.</div>
+                   </div>`
+                : ''
+            }
+            <button class="btn btn-solid" type="submit">Guardar Alterações</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Reputação Anónima (0 a 5)</div>
+            <div class="panel-desc">1 avaliação por trabalho concluído · autor sempre oculto</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="margin-bottom:14px">${renderScore(stats.average, stats.count)}</div>
+          ${Object.entries(stats.criteriaAvg || {})
+            .map(
+              ([k, v]) => `
+              <div class="breakdown-row" style="grid-template-columns:130px 1fr 60px">
+                <span style="text-transform:capitalize">${esc(k)}</span>
+                <div class="meter"><div class="meter-fill" style="width:${Math.round((v / 5) * 100)}%"></div></div>
+                <span class="num-col">${v.toFixed(1)}</span>
+              </div>`
+            )
+            .join('')}
+          ${
+            user.role === 'technician'
+              ? `<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:12.5px">
+                   <div style="font-weight:600;margin-bottom:4px">Histórico na Plataforma</div>
+                   <div style="color:var(--ink-secondary)">${history && history.length ? history.map(esc).join(' · ') : 'Sem eventos concluídos.'}</div>
+                 </div>`
+              : ''
+          }
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+// ============================================================
+// 7. BACKOFFICE (MODERAÇÃO)
+// ============================================================
+function renderBackofficeView() {
+  const techs = store.state.users.filter((u) => u.role === 'technician');
+  const companies = store.state.users.filter((u) => u.role === 'company');
+  const completedCount = store.state.bookings.filter((b) => b.status === 'completed_event').length;
+  const totalVol = store.state.bookings
+    .filter((b) => b.status === 'confirmed' || b.status === 'completed_event')
+    .reduce((s, b) => s + Number(b.agreedGrossAmount || 0), 0);
+
+  return `
+    <section class="metric-strip">
+      <div class="metric-cell">
+        <span class="metric-kicker">Técnicos</span>
+        <span class="metric-val">${techs.length}</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Empresas</span>
+        <span class="metric-val">${companies.length}</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Eventos Concluídos</span>
+        <span class="metric-val">${completedCount}</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-kicker">Volume Bruto Contratado</span>
+        <span class="metric-val">${formatCurrency(totalVol)}</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">Ocorrências Privadas — 3 ou Mais Avaliações Abaixo de 3 Estrelas</div>
+          <div class="panel-desc">Justificações internas visíveis apenas pela administração</div>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead><tr><th>Entidade / Técnico</th><th>Registo</th><th>Comentário Interno</th><th>Estado</th><th class="num-col">Ações</th></tr></thead>
+          <tbody>
+            ${store.state.backofficeAlerts
+              .map(
+                (a) => `<tr>
+                  <td>
+                    <strong>${esc(a.targetName)}</strong>
+                    <div style="font-size:11.5px;color:var(--ink-muted)">${a.targetRole === 'company' ? 'Empresa' : 'Técnico'}</div>
+                  </td>
+                  <td><span class="count-pill alert">${a.lowCount}× &lt;3.0</span></td>
+                  <td style="max-width:420px">${esc(a.comment)}</td>
+                  <td>${a.status === 'resolved' ? '<span class="status-tag"><span class="dot dot-free"></span>Analisado</span>' : '<span class="status-tag"><span class="dot dot-danger"></span>Aberto</span>'}</td>
+                  <td class="num-col">
+                    <div style="display:inline-flex;gap:6px">
+                      ${a.status !== 'resolved' ? `<button class="btn btn-outline btn-xs" data-resolve-alert="${a.id}">Arquivar</button>` : ''}
+                      <button class="btn btn-danger btn-xs" data-suspend-user="${a.targetId}">Suspender</button>
+                    </div>
+                  </td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">Contas & Validação de NIF</div>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead><tr><th>Nome</th><th>Perfil</th><th>NIF / Distrito</th><th>Média</th><th>Estado</th><th class="num-col">Controlo</th></tr></thead>
+          <tbody>
+            ${store.state.users
+              .filter((u) => u.role !== 'admin')
+              .map((u) => {
+                const st = store.getUserRatingStats(u.id);
+                return `<tr>
+                  <td><strong>${esc(u.name)}</strong><div style="font-size:11.5px;color:var(--ink-muted)">${esc(u.email)}</div></td>
+                  <td class="mono" style="font-size:11.5px">${u.role === 'company' ? 'EMPRESA' : 'TÉCNICO'}</td>
+                  <td class="mono" style="font-size:12px">${u.nif ? `${esc(u.nif)} · ` : ''}${esc(u.district)}</td>
+                  <td>${renderScore(st.average, st.count)}</td>
+                  <td>${u.suspended ? '<span class="status-tag"><span class="dot dot-danger"></span>Suspensa</span>' : u.verified ? '<span class="status-tag"><span class="dot dot-free"></span>Validada</span>' : '<span class="status-tag"><span class="dot dot-option"></span>Pendente</span>'}</td>
+                  <td class="num-col">
+                    <div style="display:inline-flex;gap:6px">
+                      ${!u.verified ? `<button class="btn btn-approve btn-xs" data-verify-user="${u.id}">Validar NIF</button>` : ''}
+                      <button class="btn btn-danger btn-xs" data-suspend-user="${u.id}">${u.suspended ? 'Reativar' : 'Suspender'}</button>
+                    </div>
+                  </td>
+                </tr>`;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+// ============================================================
+// MODAIS
+// ============================================================
+function openCreateJobModal(company) {
+  const today = new Date().toISOString().slice(0, 10);
+  const in3 = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
+
+  openModal(
+    'Novo Trabalho Multi-dia',
+    `<form id="form-create-job">
+      <div class="field">
+        <label>Designação do Evento / Produção</label>
+        <input class="control" name="title" placeholder="Ex.: Conferência Anual — Auditório Principal" required />
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label>Recinto / Local</label>
+          <input class="control" name="location" placeholder="Ex.: Centro de Congressos de Lisboa" required />
+        </div>
+        <div class="field">
+          <label>Distrito</label>
+          <select class="control" name="district">
+            ${DISTRICTS.map((di) => `<option value="${di}" ${di === company.district ? 'selected' : ''}>${di}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label>Data de Início</label>
+          <input class="control mono" type="date" name="startDate" value="${today}" required />
+        </div>
+        <div class="field">
+          <label>Data de Fim</label>
+          <input class="control mono" type="date" name="endDate" value="${in3}" required />
+        </div>
+      </div>
+      <div class="field">
+        <label>Notas de Operação</label>
+        <textarea class="control" rows="2" name="description" placeholder="Horários previstos de carga, montagem, operação e desmontagem..."></textarea>
+      </div>
+
+      <div style="border:1px solid var(--border);border-radius:var(--r-sm);padding:12px;margin-bottom:14px;background:var(--bg-subtle)">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span style="font-size:12px;font-weight:600">Funções & Regime de Escala</span>
+          <button type="button" class="btn btn-outline btn-xs" id="btn-add-slot">${ICON.plus} Função</button>
+        </div>
+        <div id="slots-container">${renderSlotInputRow()}</div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-solid">Publicar Escala</button>
+      </div>
+    </form>`
+  );
+
+  document.getElementById('modal-cancel').onclick = closeModal;
+  document.getElementById('btn-add-slot').onclick = () => {
+    document.getElementById('slots-container').insertAdjacentHTML('beforeend', renderSlotInputRow());
+  };
+
+  document.getElementById('form-create-job').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const slots = Array.from(document.querySelectorAll('.slot-row')).map((row) => ({
+      role: row.querySelector('[data-f="role"]').value,
+      quantity: Number(row.querySelector('[data-f="qty"]').value || 1),
+      regime: row.querySelector('[data-f="regime"]').value,
+      suggestedDailyRate: Number(row.querySelector('[data-f="rate"]').value || 250)
+    }));
+
+    store.createJob({
+      companyId: company.id,
+      title: fd.get('title'),
+      location: fd.get('location'),
+      district: fd.get('district'),
+      startDate: fd.get('startDate'),
+      endDate: fd.get('endDate'),
+      description: fd.get('description'),
+      slots
+    });
+    closeModal();
+    showToast('Trabalho publicado.');
+  };
+}
+
+function renderSlotInputRow() {
+  return `
+    <div class="slot-row" style="display:grid;grid-template-columns:1.2fr 58px 1.35fr 84px;gap:6px;margin-bottom:6px">
+      <select class="control" data-f="role">${SPECIALTIES.map((sp) => `<option value="${sp}">${sp}</option>`).join('')}</select>
+      <input class="control mono" type="number" min="1" value="1" data-f="qty" title="Qtd" />
+      <select class="control" data-f="regime">
+        <option value="continuous">Bloco contínuo (mesmo técnico)</option>
+        <option value="flexible">Dias flexíveis (pode rodar)</option>
+      </select>
+      <input class="control mono" type="number" min="0" value="250" data-f="rate" placeholder="€/dia" />
+    </div>`;
+}
+
+function openProposalModal({ mode, jobId, slotId, technicianId, companyId, bookingId, initiator }) {
+  const isCounter = mode === 'counter';
+  const existingBooking = bookingId ? store.state.bookings.find((b) => b.id === bookingId) : null;
+  const companyJobs = companyId ? store.state.jobs.filter((j) => j.companyId === companyId && j.status === 'open') : [];
+  const job = jobId ? store.state.jobs.find((j) => j.id === jobId) : companyJobs[0];
+  const slot = job && slotId ? job.slots.find((s) => s.id === slotId) : job?.slots[0];
+  const daysList = existingBooking ? existingBooking.dates : slot ? slot.dates : [];
+
+  if (!isCounter && !job) {
+    showToast('Cria primeiro um trabalho antes de enviar convite.');
+    return;
+  }
+
+  openModal(
+    isCounter
+      ? 'Contra-proposta de Valor Bruto'
+      : initiator === 'company'
+      ? 'Convidar Técnico — Valor Inicial da Empresa'
+      : 'Entrar nas Datas — Valor Inicial do Técnico',
+    `<p style="font-size:12px;color:var(--ink-secondary);margin-bottom:12px">
+      Todos os montantes referem-se ao <strong>valor bruto pago pela entidade contratante</strong>.
+    </p>
+    <form id="form-proposal">
+      ${
+        !isCounter && initiator === 'company'
+          ? `<div class="field">
+               <label>Trabalho & Vaga</label>
+               <select class="control" id="prop-job-slot">
+                 ${companyJobs
+                   .flatMap((j) =>
+                     j.slots.map(
+                       (s) =>
+                         `<option value="${j.id}|${s.id}">${esc(j.title)} · ${esc(s.role)} (${s.dates.length}d · ${
+                           s.regime === 'continuous' ? 'Contínuo' : 'Flexível'
+                         })</option>`
+                     )
+                   )
+                   .join('')}
+               </select>
+             </div>`
+          : ''
+      }
+      ${
+        !isCounter && slot && slot.regime === 'flexible'
+          ? `<div class="field">
+               <label>Dias selecionados (vaga flexível)</label>
+               <div class="spec-pills">
+                 ${daysList
+                   .map(
+                     (dt) =>
+                       `<label class="spec-pill on" style="display:inline-flex;align-items:center;gap:5px">
+                          <input type="checkbox" name="flexDates" value="${dt}" checked /> ${formatDatePT(dt)}
+                        </label>`
+                   )
+                   .join('')}
+               </div>
+             </div>`
+          : ''
+      }
+      <div class="field-grid">
+        <div class="field">
+          <label>Cachet Diário Bruto (€)</label>
+          <input class="control mono" type="number" min="0" step="5" name="dailyRate" value="${slot?.suggestedDailyRate || 250}" required />
+        </div>
+        <div class="field">
+          <label>Valor de Extras (€ opcional)</label>
+          <input class="control mono" type="number" min="0" step="5" name="extraAmount" value="0" />
+        </div>
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label>Descrição dos Extras</label>
+          <input class="control" name="extraLabel" placeholder="Ex.: Km / Per diem / Horas extra" />
+        </div>
+        <div class="field">
+          <label>Observação</label>
+          <input class="control" name="note" placeholder="Condições da proposta" />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-solid">Submeter Proposta</button>
+      </div>
+    </form>`
+  );
+
+  document.getElementById('modal-cancel').onclick = closeModal;
+  document.getElementById('form-proposal').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const extraAmt = Number(fd.get('extraAmount') || 0);
+    const extras = extraAmt > 0 ? [{ label: fd.get('extraLabel') || 'Extras acordados', amount: extraAmt }] : [];
+    const payload = {
+      mode: extras.length > 0 ? 'itemized' : 'daily',
+      dailyRate: Number(fd.get('dailyRate') || 0),
+      extras,
+      note: fd.get('note') || ''
+    };
+
+    if (isCounter) {
+      const u = store.getCurrentUser();
+      store.sendCounterProposal(bookingId, u.id, u.role, payload);
+      closeModal();
+      showToast('Contra-proposta registada.');
+      return;
+    }
+
+    let finalJobId = jobId;
+    let finalSlotId = slotId;
+    const sel = document.getElementById('prop-job-slot');
+    if (sel) [finalJobId, finalSlotId] = sel.value.split('|');
+
+    const flexDates = fd.getAll('flexDates');
+    const res = store.startBooking({
+      jobId: finalJobId,
+      slotId: finalSlotId,
+      technicianId,
+      initiator,
+      selectedDates: flexDates.length ? flexDates : undefined,
+      proposal: payload
+    });
+    closeModal();
+    if (res.ok) {
+      ui.selectedBookingId = res.booking.id;
+      ui.tab = 'chat';
+      render();
+      showToast('Proposta enviada.');
+    }
+  };
+}
+
+function openRatingModal(booking, currentUser) {
+  const targetId = currentUser.role === 'company' ? booking.technicianId : booking.companyId;
+  const target = store.getUserById(targetId);
+  const targetRole = target.role;
+  const currentLowCount = store.getUserRatingStats(targetId).lowCount;
+
+  const criteriaDefs =
+    targetRole === 'technician'
+      ? [
+          { key: 'tecnica', label: 'Competência Técnica' },
+          { key: 'pontualidade', label: 'Pontualidade e Rigor' },
+          { key: 'postura', label: 'Trabalho em Equipa' }
+        ]
+      : [
+          { key: 'organizacao', label: 'Organização Técnica' },
+          { key: 'condicoes', label: 'Condições de Trabalho' },
+          { key: 'comunicacao', label: 'Clareza e Cumprimento' }
+        ];
+
+  openModal(
+    `Avaliação Anónima — ${target.name}`,
+    `<p style="font-size:12px;color:var(--ink-secondary);margin-bottom:14px">
+      Avaliação 100% anónima (ninguém vê o autor) e limitada a 1 registo por evento concluído.
+    </p>
+    <form id="form-rating">
+      ${criteriaDefs
+        .map(
+          (c) => `
+          <div class="field">
+            <div style="display:flex;justify-content:space-between">
+              <label>${c.label}</label>
+              <span class="mono" style="font-size:12px" data-val-for="${c.key}">4.5 / 5.0</span>
+            </div>
+            <input type="range" min="0" max="5" step="0.5" value="4.5" name="${c.key}" class="rating-slider" style="width:100%" />
+          </div>`
+        )
+        .join('')}
+
+      <div id="backoffice-comment-wrap" style="display:none;padding:12px;border:1px solid var(--st-danger);border-radius:var(--r-sm);margin-bottom:12px">
+        <label style="display:block;font-size:12px;font-weight:600;color:var(--st-danger);margin-bottom:6px">
+          3.ª avaliação inferior a 3 estrelas — Relatório interno para o Backoffice
+        </label>
+        <textarea class="control" style="width:100%" rows="3" name="backofficeComment" placeholder="Descreve o motivo. Visível exclusivamente pela administração no Backoffice."></textarea>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-solid">Confirmar Avaliação</button>
+      </div>
+    </form>`
+  );
+
+  document.getElementById('modal-cancel').onclick = closeModal;
+
+  const checkLowTrigger = () => {
+    const sliders = Array.from(document.querySelectorAll('.rating-slider'));
+    const avg = sliders.reduce((s, el) => s + Number(el.value), 0) / sliders.length;
+    document.getElementById('backoffice-comment-wrap').style.display =
+      avg < 3 && currentLowCount + 1 >= 3 ? 'block' : 'none';
+  };
+
+  document.querySelectorAll('.rating-slider').forEach((sl) => {
+    sl.oninput = () => {
+      document.querySelector(`[data-val-for="${sl.name}"]`).textContent = `${Number(sl.value).toFixed(1)} / 5.0`;
+      checkLowTrigger();
+    };
+  });
+
+  document.getElementById('form-rating').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const criteria = {};
+    for (const c of criteriaDefs) criteria[c.key] = Number(fd.get(c.key));
+    const res = store.submitRating({
+      bookingId: booking.id,
+      targetId,
+      targetRole,
+      raterId: currentUser.id,
+      criteria,
+      backofficeComment: fd.get('backofficeComment') || ''
+    });
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    closeModal();
+    showToast('Avaliação registada.');
+  };
+}
+
+function openCalendarDayModal(user, dateStr) {
+  const dayEvents = store.state.calendarEvents.filter((e) => e.userId === user.id && e.date === dateStr);
+  openModal(
+    `Agenda — ${formatDatePT(dateStr)}`,
+    `${
+      dayEvents.length > 0
+        ? `<div style="margin-bottom:14px">
+             ${dayEvents
+               .map(
+                 (ev) => `
+               <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:6px">
+                 <div>
+                   <div style="font-weight:600;font-size:12.5px">${esc(ev.title)}</div>
+                   <div class="mono" style="font-size:11px;color:var(--ink-muted)">${ev.grossAmount ? formatCurrency(ev.grossAmount) : 'Bloqueio de data'}</div>
+                 </div>
+                 ${!ev.bookingId ? `<button class="btn btn-danger btn-xs" data-del-cal="${ev.id}">Apagar</button>` : '<span class="tech-tag">Escala App</span>'}
+               </div>`
+               )
+               .join('')}
+           </div>`
+        : `<p style="font-size:12px;color:var(--ink-secondary);margin-bottom:12px">Data livre.</p>`
+    }
+    <form id="form-cal-day" style="border-top:1px solid var(--border);padding-top:12px">
+      <div class="field-grid">
+        <div class="field">
+          <label>Tipo de Registo</label>
+          <select class="control" name="status">
+            <option value="external_work">Trabalho Externo (fora da app)</option>
+            <option value="unavailable">Indisponível / Pessoal</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Data Final</label>
+          <input class="control mono" type="date" name="endDate" value="${dateStr}" />
+        </div>
+      </div>
+      <div class="field">
+        <label>Descrição</label>
+        <input class="control" name="title" placeholder="Ex.: Operação Externa ou Folga" required />
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label>Entidade Externa (opcional)</label>
+          <input class="control" name="externalCompanyName" placeholder="Nome da produtora" />
+        </div>
+        <div class="field">
+          <label>Valor Bruto Total (€ opcional)</label>
+          <input class="control mono" type="number" min="0" step="5" name="grossAmount" value="0" />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Fechar</button>
+        <button type="submit" class="btn btn-solid">Guardar</button>
+      </div>
+    </form>`
+  );
+
+  document.getElementById('modal-cancel').onclick = closeModal;
+  document.querySelectorAll('[data-del-cal]').forEach((btn) => {
+    btn.onclick = () => {
+      store.removeCalendarEvent(btn.dataset.delCal);
+      closeModal();
+      showToast('Registo eliminado.');
+    };
+  });
+  document.getElementById('form-cal-day').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    store.addManualCalendarEvent({
+      userId: user.id,
+      startDate: dateStr,
+      endDate: fd.get('endDate') || dateStr,
+      status: fd.get('status'),
+      title: fd.get('title'),
+      externalCompanyName: fd.get('externalCompanyName'),
+      grossAmount: Number(fd.get('grossAmount') || 0)
+    });
+    closeModal();
+    showToast('Agenda atualizada.');
+  };
+}
+
+function openPublicProfileModal(targetId, viewer) {
+  const u = store.getUserById(targetId);
+  if (!u) return;
+  const stats = store.getUserRatingStats(u.id);
+  const history = u.role === 'technician' ? store.getTechnicianCompanyHistory(u.id, viewer) : null;
+
+  openModal(
+    u.name,
+    `<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px">
+      <span class="tech-tag">${u.role === 'company' ? 'Empresa AV' : 'Técnico'}</span>
+      <span style="font-size:12px;color:var(--ink-secondary)">${esc(u.district)}</span>
+      ${renderScore(stats.average, stats.count)}
+    </div>
+    <p style="font-size:13px;margin-bottom:10px">${esc(u.bio || 'Sem notas.')}</p>
+    ${u.portfolioNotes ? `<p style="font-size:12px;color:var(--ink-secondary);margin-bottom:10px"><strong>Referências:</strong> ${esc(u.portfolioNotes)}</p>` : ''}
+    ${(u.portfolioLinks || []).length ? `<p style="font-size:12px;margin-bottom:12px"><a href="${esc(u.portfolioLinks[0])}" target="_blank" style="color:var(--ink)">${esc(u.portfolioLinks[0])}</a></p>` : ''}
+    <div class="spec-pills" style="margin-bottom:14px">${(u.specialties || []).map((sp) => `<span class="spec-pill on">${esc(sp)}</span>`).join('')}</div>
+    ${
+      u.role === 'technician'
+        ? `<div style="padding:10px;border:1px solid var(--border);border-radius:var(--r-sm);font-size:12px;color:var(--ink-secondary)">
+             ${
+               history === null
+                 ? 'Histórico de empresas reservado pelo técnico.'
+                 : history.length > 0
+                 ? `Empresas anteriores: <strong>${history.map(esc).join(', ')}</strong>`
+                 : 'Sem histórico público na plataforma.'
+             }
+           </div>`
+        : ''
+    }`
+  );
+}
+
+function openRegisterModal() {
+  openModal(
+    'Nova Conta Freework',
+    `<form id="form-register">
+      <div class="field-grid">
+        <div class="field">
+          <label>Perfil</label>
+          <select class="control" name="role">
+            <option value="technician">Técnico Freelancer</option>
+            <option value="company">Empresa Audiovisual</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Distrito</label>
+          <select class="control" name="district">${DISTRICTS.map((di) => `<option value="${di}">${di}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div class="field">
+        <label>Nome / Firma</label>
+        <input class="control" name="name" required />
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label>Email</label>
+          <input class="control" type="email" name="email" required />
+        </div>
+        <div class="field">
+          <label>NIF (Empresas)</label>
+          <input class="control mono" name="nif" />
+        </div>
+      </div>
+      <div class="field">
+        <label>Valência Principal</label>
+        <select class="control" name="specialty">${SPECIALTIES.map((sp) => `<option value="${sp}">${sp}</option>`).join('')}</select>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-outline" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-solid">Registar</button>
+      </div>
+    </form>`
+  );
+  document.getElementById('modal-cancel').onclick = closeModal;
+  document.getElementById('form-register').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const created = store.registerUser({
+      role: fd.get('role'),
+      name: fd.get('name'),
+      email: fd.get('email'),
+      district: fd.get('district'),
+      nif: fd.get('nif'),
+      specialties: [fd.get('specialty')]
+    });
+    closeModal();
+    ui.tab = 'dashboard';
+    render();
+    showToast(`Sessão iniciada: ${created.name}`);
+  };
+}
+
+// ============================================================
+// EVENTOS
+// ============================================================
+function bindGlobalEvents(user) {
+  const sw = document.getElementById('user-switch');
+  if (sw) {
+    sw.onchange = () => {
+      ui.selectedBookingId = null;
+      store.switchUser(sw.value);
+    };
+  }
+
+  const btnTheme = document.getElementById('btn-theme');
+  if (btnTheme) {
+    btnTheme.onclick = () => {
+      ui.theme = ui.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', ui.theme);
+      localStorage.setItem('freework_theme', ui.theme);
+      render();
+    };
+  }
+
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.tab = btn.dataset.tab;
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-goto]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.tab = btn.dataset.goto;
+      render();
+    };
+  });
+
+  const btnNewAcc = document.getElementById('btn-new-account');
+  if (btnNewAcc) btnNewAcc.onclick = openRegisterModal;
+
+  const btnReset = document.getElementById('btn-reset-demo');
+  if (btnReset) {
+    btnReset.onclick = () => {
+      if (confirm('Repor estado inicial de demonstração?')) {
+        store.resetDemo();
+        showToast('Estado reposto.');
+      }
+    };
+  }
+
+  const btnNotifs = document.getElementById('btn-notifs');
+  if (btnNotifs) {
+    btnNotifs.onclick = () => {
+      const list = store.state.notifications.filter((n) => n.userId === user.id);
+      store.markNotificationsRead(user.id);
+      openModal(
+        'Avisos de Operação',
+        list.length === 0
+          ? `<p style="color:var(--ink-muted)">Sem avisos registados.</p>`
+          : list
+              .slice(0, 15)
+              .map(
+                (n) => `<div style="padding:9px 0;border-bottom:1px solid var(--border)">
+                  <div style="font-weight:600;font-size:12.5px">${esc(n.title)}</div>
+                  <div style="font-size:12px;color:var(--ink-secondary)">${esc(n.body)}</div>
+                </div>`
+              )
+              .join('')
+      );
+    };
+  }
+
+  const btnTopJob = document.getElementById('btn-top-create-job');
+  if (btnTopJob) btnTopJob.onclick = () => openCreateJobModal(user);
+
+  const btnTopExt = document.getElementById('btn-top-ext-work');
+  if (btnTopExt) btnTopExt.onclick = () => openCalendarDayModal(user, new Date().toISOString().slice(0, 10));
+
+  const btnPush = document.getElementById('btn-enable-push');
+  if (btnPush) {
+    btnPush.onclick = async () => {
+      if (typeof Notification === 'undefined') {
+        showToast('Notificações não suportadas neste navegador.');
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      showToast(perm === 'granted' ? 'Alertas Push ativos.' : 'Permissão negada.');
+    };
+  }
+}
+
+function bindTabEvents(user) {
+  document.querySelectorAll('[data-open-booking]').forEach((el) => {
+    el.onclick = () => {
+      ui.selectedBookingId = el.dataset.openBooking;
+      ui.tab = 'chat';
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-view-profile]').forEach((el) => {
+    el.onclick = () => openPublicProfileModal(el.dataset.viewProfile, user);
+  });
+
+  const prev = document.getElementById('cal-prev');
+  const next = document.getElementById('cal-next');
+  const today = document.getElementById('cal-today');
+  if (prev) prev.onclick = () => { ui.calMonth--; if (ui.calMonth < 0) { ui.calMonth = 11; ui.calYear--; } render(); };
+  if (next) next.onclick = () => { ui.calMonth++; if (ui.calMonth > 11) { ui.calMonth = 0; ui.calYear++; } render(); };
+  if (today) today.onclick = () => { const n = new Date(); ui.calYear = n.getFullYear(); ui.calMonth = n.getMonth(); render(); };
+
+  document.querySelectorAll('[data-cal-day]').forEach((el) => {
+    el.onclick = () => openCalendarDayModal(user, el.dataset.calDay);
+  });
+
+  const btnCopyUrl = document.getElementById('btn-copy-ics-url');
+  if (btnCopyUrl) {
+    btnCopyUrl.onclick = () => {
+      navigator.clipboard?.writeText(document.getElementById('ics-sub-url').value);
+      showToast('URL iCal copiado.');
+    };
+  }
+
+  const btnDlIcs = document.getElementById('btn-download-ics');
+  if (btnDlIcs) {
+    btnDlIcs.onclick = () => {
+      downloadICSFile(user, store.state.calendarEvents);
+      showToast('Ficheiro .ics exportado.');
+    };
+  }
+
+  const fileIcs = document.getElementById('input-import-ics-file');
+  if (fileIcs) {
+    fileIcs.onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      importExternalICS(user, await f.text());
+    };
+  }
+
+  const btnSyncUrl = document.getElementById('btn-sync-ics-url');
+  if (btnSyncUrl) {
+    btnSyncUrl.onclick = async () => {
+      const url = document.getElementById('external-ics-url').value.trim();
+      if (!url) {
+        showToast('Indica um endereço iCal válido.');
+        return;
+      }
+      try {
+        const res = await fetch('/api/calendar/import-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          showToast(data.error || 'Erro ao ler feed.');
+          return;
+        }
+        store.updateProfile(user.id, {
+          calendarSync: { ...(user.calendarSync || {}), externalFeedUrl: url, lastSyncAt: new Date().toISOString() }
+        });
+        importExternalICS(user, data.icsText);
+      } catch (_) {
+        showToast('Em modo estático (GitHub Pages), usa o botão "Carregar ficheiro .ics".');
+      }
+    };
+  }
+
+  const btnCreateMain = document.getElementById('btn-create-job-main');
+  if (btnCreateMain) btnCreateMain.onclick = () => openCreateJobModal(user);
+
+  const fltStart = document.getElementById('flt-start');
+  if (fltStart) {
+    fltStart.onchange = () => { ui.searchFilters.startDate = fltStart.value; render(); };
+    document.getElementById('flt-end').onchange = (e) => { ui.searchFilters.endDate = e.target.value; render(); };
+    document.getElementById('flt-spec').onchange = (e) => { ui.searchFilters.specialty = e.target.value; render(); };
+    document.getElementById('flt-dist').onchange = (e) => { ui.searchFilters.district = e.target.value; render(); };
+    document.getElementById('flt-rating').onchange = (e) => { ui.searchFilters.minRating = Number(e.target.value); render(); };
+    document.getElementById('flt-fav').onchange = (e) => { ui.searchFilters.favoritesOnly = e.target.checked; render(); };
+  }
+
+  document.querySelectorAll('[data-toggle-fav]').forEach((btn) => {
+    btn.onclick = () => {
+      store.toggleFavoriteTech(user.id, btn.dataset.toggleFav);
+      showToast('Favoritos atualizados.');
+    };
+  });
+
+  document.querySelectorAll('[data-invite-tech]').forEach((btn) => {
+    btn.onclick = () =>
+      openProposalModal({
+        mode: 'new',
+        companyId: user.id,
+        technicianId: btn.dataset.inviteTech,
+        initiator: 'company'
+      });
+  });
+
+  document.querySelectorAll('[data-apply-slot]').forEach((btn) => {
+    btn.onclick = () => {
+      const [jobId, slotId] = btn.dataset.applySlot.split('|');
+      openProposalModal({
+        mode: 'new',
+        jobId,
+        slotId,
+        technicianId: user.id,
+        initiator: 'technician'
+      });
+    };
+  });
+
+  document.querySelectorAll('[data-select-booking]').forEach((el) => {
+    el.onclick = () => {
+      ui.selectedBookingId = el.dataset.selectBooking;
+      render();
+    };
+  });
+
+  const chatForm = document.getElementById('chat-send-form');
+  if (chatForm) {
+    chatForm.onsubmit = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('chat-input');
+      if (!inp.value.trim()) return;
+      store.sendChatMessage(ui.selectedBookingId, user.id, inp.value);
+      inp.value = '';
+    };
+  }
+
+  const openCounter = () => openProposalModal({ mode: 'counter', bookingId: ui.selectedBookingId });
+  const btnCounter = document.getElementById('btn-open-counter');
+  const btnCounterInline = document.getElementById('btn-counter-inline');
+  if (btnCounter) btnCounter.onclick = openCounter;
+  if (btnCounterInline) btnCounterInline.onclick = openCounter;
+
+  document.querySelectorAll('[data-accept-prop]').forEach((btn) => {
+    btn.onclick = async () => {
+      const [bId, pId] = btn.dataset.acceptProp.split('|');
+      await store.acceptProposal(bId, pId, user.id);
+      showToast('Data fechada. Agenda bloqueada e email enviado.');
+    };
+  });
+
+  document.querySelectorAll('[data-decline-booking]').forEach((btn) => {
+    btn.onclick = () => {
+      store.declineBooking(btn.dataset.declineBooking, user.id);
+      showToast('Proposta recusada.');
+    };
+  });
+
+  const btnComp = document.getElementById('btn-mark-completed');
+  if (btnComp) {
+    btnComp.onclick = () => {
+      store.markEventCompleted(ui.selectedBookingId, user.id);
+      showToast('Evento Concluído registado.');
+    };
+  }
+
+  const btnRate = document.getElementById('btn-open-rating');
+  if (btnRate) {
+    btnRate.onclick = () => {
+      const active = store.state.bookings.find((b) => b.id === ui.selectedBookingId);
+      if (active) openRatingModal(active, user);
+    };
+  }
+
+  const btnCsv = document.getElementById('btn-export-csv');
+  if (btnCsv) {
+    btnCsv.onclick = () => {
+      const myBookings = store.state.bookings.filter(
+        (b) => (b.technicianId === user.id || b.companyId === user.id) && (b.status === 'confirmed' || b.status === 'completed_event')
+      );
+      const rows = myBookings.map((b) => {
+        const job = store.state.jobs.find((j) => j.id === b.jobId);
+        const other = store.getUserById(user.role === 'company' ? b.technicianId : b.companyId);
+        return [
+          job?.title || 'Trabalho',
+          other?.name || '',
+          b.role,
+          b.dates.join(' / '),
+          b.status === 'completed_event' ? 'Evento Concluído' : 'Confirmado',
+          b.agreedGrossAmount || 0
+        ];
+      });
+      exportCSV(
+        `freework-extrato-${user.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`,
+        ['Evento', user.role === 'company' ? 'Técnico' : 'Entidade', 'Função', 'Datas', 'Estado', 'Valor Bruto (EUR)'],
+        rows
+      );
+      showToast('Ficheiro CSV exportado.');
+    };
+  }
+
+  const btnPdf = document.getElementById('btn-export-pdf');
+  if (btnPdf) btnPdf.onclick = () => window.print();
+
+  const profForm = document.getElementById('profile-form');
+  if (profForm) {
+    document.querySelectorAll('#profile-specs .spec-pill').forEach((ch) => {
+      ch.onclick = () => ch.classList.toggle('on');
+    });
+    profForm.onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const selectedSpecs = Array.from(document.querySelectorAll('#profile-specs .spec-pill.on')).map((el) => el.dataset.spec);
+      const link = String(fd.get('portfolioLink') || '').trim();
+      store.updateProfile(user.id, {
+        name: fd.get('name'),
+        district: fd.get('district'),
+        email: fd.get('email'),
+        nif: user.role === 'company' ? fd.get('nif') : user.nif,
+        phone: user.role === 'technician' ? fd.get('phone') : user.phone,
+        bio: fd.get('bio'),
+        portfolioNotes: fd.get('portfolioNotes'),
+        portfolioLinks: link ? [link] : [],
+        specialties: selectedSpecs,
+        showCompanyHistory: user.role === 'technician' ? fd.get('showCompanyHistory') === 'on' : undefined
+      });
+      showToast('Ficha atualizada.');
+    };
+  }
+
+  document.querySelectorAll('[data-verify-user]').forEach((btn) => {
+    btn.onclick = () => {
+      store.verifyUser(btn.dataset.verifyUser, true);
+      showToast('Conta validada.');
+    };
+  });
+  document.querySelectorAll('[data-suspend-user]').forEach((btn) => {
+    btn.onclick = () => {
+      store.toggleSuspendUser(btn.dataset.suspendUser);
+      showToast('Estado da conta alterado.');
+    };
+  });
+  document.querySelectorAll('[data-resolve-alert]').forEach((btn) => {
+    btn.onclick = () => {
+      store.resolveBackofficeAlert(btn.dataset.resolveAlert);
+      showToast('Ocorrência arquivada.');
+    };
+  });
+}
+
+function importExternalICS(user, icsText) {
+  const parsed = parseICSEvents(icsText);
+  if (parsed.length === 0) {
+    showToast('Sem eventos válidos no ficheiro .ics.');
+    return;
+  }
+  for (const ev of parsed.slice(0, 60)) {
+    store.addManualCalendarEvent({
+      userId: user.id,
+      startDate: ev.startDate,
+      endDate: ev.endDate,
+      status: 'unavailable_external',
+      title: `Externo: ${ev.title}`,
+      notes: 'Sincronização bidirecional'
+    });
+  }
+  showToast(`${parsed.length} data(s) externa(s) bloqueada(s).`);
+}
+
+store.subscribe(() => render());
+render();
+store.initCloudSync();

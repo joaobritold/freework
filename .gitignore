@@ -1,0 +1,6 @@
+node_modules/
+data/
+deploy.zip
+.netlify-site.json
+.DS_Store
+*.log
